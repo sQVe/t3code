@@ -22,6 +22,7 @@ on:
 
 permissions:
   contents: write
+  actions: write
 
 concurrency:
   group: build-patched-release
@@ -37,6 +38,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
+      # GitHub silently disables scheduled workflows in quiet public forks. Re-enabling on
+      # every run is reported to reset that inactivity timer.
+      - name: Keep the schedule enabled
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow enable build.yml --repo "$GITHUB_REPOSITORY"
+
       - name: Pick upstream release
         id: pick
         env:
