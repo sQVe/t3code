@@ -72,10 +72,18 @@ export const DEFAULT_KEYBINDINGS: ReadonlyArray<KeybindingRule> = [
   { key: "mod+shift+d", command: "terminal.splitVertical", when: "terminalFocus" },
   { key: "mod+shift+d", command: "composer.dictation", when: "!terminalFocus" },
   { key: "mod+n", command: "terminal.new", when: "terminalFocus" },
-  { key: "mod+w", command: "terminal.close", when: "terminalFocus" },
+  // Off macOS, Ctrl+W belongs to the shell (unix-word-rubout), so closing moves to Ctrl+Shift+W.
+  { key: "mod+w", command: "terminal.close", when: "terminalFocus && isMac" },
+  { key: "mod+shift+w", command: "terminal.close", when: "terminalFocus && !isMac" },
   { key: "ctrl+alt+[", command: "terminal.previous", when: "terminalFocus && !isMac" },
   { key: "ctrl+alt+]", command: "terminal.next", when: "terminalFocus && !isMac" },
-  { key: "mod+w", command: "rightPanel.close", when: "!terminalFocus" },
+  // Off macOS, Ctrl+W in a text field deletes the previous word instead.
+  {
+    key: "mod+w",
+    command: "rightPanel.close",
+    when: "!terminalFocus && (isMac || !editableFocus)",
+  },
+  { key: "mod+shift+w", command: "rightPanel.close", when: "!terminalFocus && !isMac" },
   { key: "mod+shift+t", command: "view.reopenClosed" },
   { key: "mod+d", command: "diff.toggle", when: "!terminalFocus" },
   { key: "mod+shift+j", command: "preview.toggle" },

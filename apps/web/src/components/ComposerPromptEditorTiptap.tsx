@@ -66,6 +66,7 @@ import {
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { preserveReadingPosition } from "~/lib/preserveReadingPosition";
 import { caretLineDirection, ComposerTextDirectionExtension } from "~/composer-text-direction";
+import { ComposerWordRuboutExtension } from "~/composer-word-rubout";
 import {
   collapseShownMarkdownSource,
   ComposerMarkdownSourceExtension,
@@ -914,6 +915,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerCitationExtension,
     ComposerContextReferenceExtension,
     ComposerChipSelectionExtension,
+    ComposerWordRuboutExtension,
     ...(richText
       ? [
           ComposerMarkdownSourceExtension,
