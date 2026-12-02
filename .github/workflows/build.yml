@@ -1,0 +1,207 @@
+name: Build patched release
+
+# Rebases the patch branch onto upstream's latest stable release, builds a
+# Linux AppImage, publishes it as a release on this fork, and points the
+# PKGBUILD on this branch at it. See README.md.
+
+on:
+  schedule:
+    # Daily; upstream ships stable releases about once or twice a week.
+    - cron: "37 5 * * *"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Upstream stable tag to build (default is the latest stable release)
+        required: false
+        type: string
+      rebuild:
+        description: Rebuild even if this fork already has a release for the tag
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-patched-release
+  cancel-in-progress: false
+
+env:
+  UPSTREAM: pingdotgg/t3code
+  PATCH_BRANCH: ctrl-w
+  PKGBUILD: packaging/t3code-fork-bin/PKGBUILD
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - name: Pick upstream release
+        id: pick
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REBUILD: ${{ inputs.rebuild || false }}
+        run: |
+          set -euo pipefail
+          # `gh release view` with no tag is the latest release, which never is a prerelease or nightly.
+          tag="${INPUT_TAG:-$(gh release view --repo "$UPSTREAM" --json tagName -q .tagName)}"
+          release="$tag-fork"
+          skip=false
+          if gh release view "$release" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            if [[ "$REBUILD" == "true" ]]; then
+              echo "Rebuilding $release."
+            else
+              echo "$release is already built."
+              skip=true
+            fi
+          fi
+          {
+            echo "skip=$skip"
+            echo "tag=$tag"
+            echo "release=$release"
+            echo "version=${tag#v}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Rebase the patch onto the release
+        id: rebase
+        if: steps.pick.outputs.skip == 'false'
+        env:
+          TAG: ${{ steps.pick.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git init -q .
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add origin "https://github.com/$GITHUB_REPOSITORY.git"
+          git remote add upstream "https://github.com/$UPSTREAM.git"
+          git fetch -q --filter=blob:none origin "+refs/heads/$PATCH_BRANCH:refs/remotes/origin/$PATCH_BRANCH"
+          git fetch -q --filter=blob:none --no-tags upstream "+refs/tags/v*:refs/tags/v*"
+
+          # The patch is every commit on the branch after the stable tag it sits on.
+          base="$(git describe --tags --abbrev=0 --match 'v[0-9]*' --exclude '*-*' "origin/$PATCH_BRANCH")"
+          git switch -q -c "$PATCH_BRANCH" "origin/$PATCH_BRANCH"
+          echo "Patch on $base:"
+          git log --oneline "$base..HEAD"
+
+          if [[ "$base" != "$TAG" ]] && ! git rebase -q --onto "$TAG" "$base"; then
+            echo "Conflicting files:"
+            git diff --name-only --diff-filter=U
+            echo "::error::The patch no longer applies cleanly on $TAG. Rebase $PATCH_BRANCH onto $TAG by hand, push it, then run this workflow again."
+            exit 1
+          fi
+
+          {
+            echo "base=$base"
+            echo "sha=$(git rev-parse HEAD)"
+            echo "old_sha=$(git rev-parse "origin/$PATCH_BRANCH")"
+            echo "log<<EOF"
+            git log --format='- %s (%h)' "$TAG..HEAD"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      # GITHUB_TOKEN may not push commits that touch .github/workflows, and every
+      # upstream release does, so pushing the rebased branch needs a token with
+      # the workflow scope. Without one the build still runs from the rebased
+      # tree, and the branch stays on its old base.
+      - name: Push the rebased branch
+        id: push
+        if: steps.pick.outputs.skip == 'false' && steps.rebase.outputs.base != steps.pick.outputs.tag
+        env:
+          PUSH_TOKEN: ${{ secrets.FORK_PUSH_TOKEN }}
+          BASE: ${{ steps.rebase.outputs.base }}
+          OLD_SHA: ${{ steps.rebase.outputs.old_sha }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$PUSH_TOKEN" ]]; then
+            echo "::warning::FORK_PUSH_TOKEN is not set, so $PATCH_BRANCH was not pushed. The release is still built from the rebased patch."
+            echo "pushed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Keeps the previous patch as $PATCH_BRANCH-<old tag> in case the rebase needs checking.
+          git push --force-with-lease="refs/heads/$PATCH_BRANCH:$OLD_SHA" \
+            "https://x-access-token:$PUSH_TOKEN@github.com/$GITHUB_REPOSITORY.git" \
+            "HEAD:refs/heads/$PATCH_BRANCH" "$OLD_SHA:refs/heads/$PATCH_BRANCH-$BASE"
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Install Linux build libraries
+        if: steps.pick.outputs.skip == 'false'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libsecret-1-dev pkg-config imagemagick libgtk-3-0t64 libnss3 libasound2t64 libgbm1
+
+      - name: Setup dependencies
+        if: steps.pick.outputs.skip == 'false'
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Build AppImage
+        if: steps.pick.outputs.skip == 'false'
+        env:
+          VERSION: ${{ steps.pick.outputs.version }}
+        run: |
+          set -euo pipefail
+          # The same public relay and sign-in values as upstream's own builds.
+          env_example() { sed -n "s|^$1=||p" .env.example; }
+          for name in T3CODE_CLERK_PUBLISHABLE_KEY T3CODE_CLERK_JWT_TEMPLATE T3CODE_CLERK_CLI_OAUTH_CLIENT_ID T3CODE_RELAY_URL; do
+            value="$(env_example "$name")"
+            [[ -n "$value" ]] || { echo "::error::$name is missing from .env.example"; exit 1; }
+            export "$name=$value"
+          done
+          vp run dist:desktop:artifact --platform linux --target AppImage --arch x64 --build-version "$VERSION" --verbose
+
+          shopt -s nullglob
+          images=(release/*.AppImage)
+          [[ ${#images[@]} -eq 1 ]] || { echo "::error::Expected one AppImage, found: ${images[*]}"; exit 1; }
+          mkdir -p out
+          mv "${images[0]}" "out/t3code-$VERSION-x86_64.AppImage"
+          (cd out && sha256sum "t3code-$VERSION-x86_64.AppImage" > "t3code-$VERSION-x86_64.AppImage.sha256")
+
+      - name: Publish release
+        if: steps.pick.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.pick.outputs.tag }}
+          RELEASE: ${{ steps.pick.outputs.release }}
+          VERSION: ${{ steps.pick.outputs.version }}
+          PUSHED: ${{ steps.push.outputs.pushed }}
+          BASE: ${{ steps.rebase.outputs.base }}
+          SHA: ${{ steps.rebase.outputs.sha }}
+          LOG: ${{ steps.rebase.outputs.log }}
+        run: |
+          set -euo pipefail
+          # The release tag must point at a commit this repo has.
+          if [[ "$PUSHED" == "true" || "$BASE" == "$TAG" ]]; then target="$SHA"; else target="$GITHUB_SHA"; fi
+          gh release delete "$RELEASE" --repo "$GITHUB_REPOSITORY" --cleanup-tag --yes 2>/dev/null || true
+          notes="Upstream [$TAG](https://github.com/$UPSTREAM/releases/tag/$TAG) with this fork's patch:"$'\n\n'"$LOG"
+          gh release create "$RELEASE" --repo "$GITHUB_REPOSITORY" --target "$target" \
+            --title "T3 Code $VERSION (fork)" --notes "$notes" --latest \
+            out/*.AppImage out/*.sha256
+
+      - name: Check out this branch
+        if: steps.pick.outputs.skip == 'false'
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          path: fork-branch
+
+      - name: Point the PKGBUILD at the release
+        if: steps.pick.outputs.skip == 'false'
+        working-directory: fork-branch
+        env:
+          VERSION: ${{ steps.pick.outputs.version }}
+          RELEASE: ${{ steps.pick.outputs.release }}
+        run: |
+          set -euo pipefail
+          sum="$(cut -d' ' -f1 "../out/t3code-$VERSION-x86_64.AppImage.sha256")"
+          current="$(sed -n 's/^pkgver=//p' "$PKGBUILD")"
+          rel="$(sed -n 's/^pkgrel=//p' "$PKGBUILD")"
+          # A rebuild of the same version needs a new pkgrel so pacman upgrades to it.
+          if [[ "$current" == "$VERSION" ]]; then rel=$((rel + 1)); else rel=1; fi
+          sed -i -e "s/^pkgver=.*/pkgver=$VERSION/" -e "s/^pkgrel=.*/pkgrel=$rel/" \
+            -e "s/^sha256sums_x86_64=.*/sha256sums_x86_64=('$sum')/" "$PKGBUILD"
+          git diff --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -qam "t3code-fork-bin $VERSION-$rel"
+          git push -q origin HEAD
