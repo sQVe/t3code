@@ -79,6 +79,7 @@ import {
   caretLineDirection,
   ComposerTextDirectionExtension,
 } from "@t3tools/client-runtime/composer-editor/text-direction";
+import { ComposerWordRuboutExtension } from "~/composer-word-rubout";
 import {
   collapseShownMarkdownSource,
   ComposerMarkdownSourceExtension,
@@ -1269,6 +1270,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerContextReferenceExtension,
     ComposerChipSelectionExtension,
     ComposerImeSelectAll,
+    ComposerWordRuboutExtension,
     ...(richText
       ? [
           ComposerMarkdownSourceExtension,
