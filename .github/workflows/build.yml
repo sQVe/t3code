@@ -86,10 +86,23 @@ jobs:
           git log --oneline "$base..HEAD"
 
           if [[ "$base" != "$TAG" ]] && ! git rebase -q --onto "$TAG" "$base"; then
-            echo "Conflicting files:"
-            git diff --name-only --diff-filter=U
-            echo "::error::The patch no longer applies cleanly on $TAG. Rebase $PATCH_BRANCH onto $TAG by hand, push it, then run this workflow again."
-            exit 1
+            # Docs don't ship in the app, so a conflict only in docs/ keeps upstream's text.
+            while mapfile -t conflicts < <(git diff --name-only --diff-filter=U) && (( ${#conflicts[@]} )); do
+              if printf '%s\n' "${conflicts[@]}" | grep -qv '^docs/'; then
+                echo "Conflicting files:"
+                printf '%s\n' "${conflicts[@]}"
+                echo "::error::The patch no longer applies cleanly on $TAG. Rebase $PATCH_BRANCH onto $TAG by hand, push it, then run this workflow again."
+                exit 1
+              fi
+              echo "Keeping upstream's ${conflicts[*]}"
+              git checkout -q --ours -- "${conflicts[@]}"
+              git add -- "${conflicts[@]}"
+              GIT_EDITOR=true git rebase --continue >/dev/null || true
+            done
+            if [[ -d "$(git rev-parse --git-path rebase-merge)" ]]; then
+              echo "::error::The rebase onto $TAG stopped without a conflict. Rebase $PATCH_BRANCH by hand."
+              exit 1
+            fi
           fi
 
           {

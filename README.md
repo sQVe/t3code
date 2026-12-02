@@ -4,7 +4,7 @@ This branch holds the tooling for a patched build of [T3 Code](https://github.co
 
 ## Branches
 
-- `main`: mirrors upstream `main`.
+- `main`: not used by CI. Syncing it from upstream runs upstream's `push: main` workflows (CI, relay deploy) in this repo, so leave it alone.
 - `ctrl-w`: the patch, on top of upstream's latest stable tag. Ctrl+W goes to the shell in a focused terminal and deletes the previous word in the composer on Linux and Windows. Closing moves to Ctrl+Shift+W there.
 - `ctrl-w-<tag>`: the patch as it was before CI rebased it onto a newer tag.
 - `fork`: this branch.
@@ -13,7 +13,7 @@ This branch holds the tooling for a patched build of [T3 Code](https://github.co
 
 [`build.yml`](.github/workflows/build.yml) runs daily and on demand. When upstream publishes a stable release this fork hasn't built yet, it:
 
-1. rebases `ctrl-w` onto the new tag, and fails if the patch conflicts;
+1. rebases `ctrl-w` onto the new tag. A conflict only in `docs/` keeps upstream's text; any other conflict fails the run;
 2. pushes the rebased branch, if `FORK_PUSH_TOKEN` is set;
 3. builds the x86_64 AppImage and publishes it as release `<tag>-fork`;
 4. updates `pkgver`, `pkgrel` and the checksum in the PKGBUILD on this branch.
@@ -24,8 +24,22 @@ When the rebase conflicts, rebase `ctrl-w` by hand, push it, and run the workflo
 
 ## Installing
 
-```sh
-packaging/install.sh
+Add this fork's PKGBUILDs to `~/.config/paru/paru.conf` as a PKGBUILD repository:
+
+```ini
+[sqve-t3code]
+Url = https://github.com/sQVe/t3code.git
+Path = packaging
+GenerateSrcinfo
 ```
 
-It pulls this branch and runs `makepkg -si` on [`t3code-fork-bin`](packaging/t3code-fork-bin/PKGBUILD). The package replaces `t3code-bin` and keeps the same `t3code` command and desktop entry. Settings in `~/.t3` are untouched. The app's own updater is turned off, so updates come only from this package.
+Then install it once:
+
+```sh
+paru -Sy --pkgbuilds
+paru -S sqve-t3code/t3code-fork-bin
+```
+
+After that, `paru -Syu` upgrades it whenever CI publishes a new build. `GenerateSrcinfo` is needed because CI doesn't run `makepkg`, so the repository has no `.SRCINFO`.
+
+The package replaces `t3code-bin` and keeps the same `t3code` command and desktop entry. Settings in `~/.t3` are untouched. The app's own updater is turned off, so updates come only from this package.
