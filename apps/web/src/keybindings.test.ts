@@ -197,6 +197,36 @@ const DEFAULT_BINDINGS = compile([
   },
 ]);
 
+describe("close shortcuts off macOS", () => {
+  const resolve = (input: ReturnType<typeof event>, context: object, platform = "Linux x86_64") =>
+    resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, { platform, context });
+  const ctrlW = event({ key: "w", ctrlKey: true });
+  const ctrlShiftW = event({ key: "w", ctrlKey: true, shiftKey: true });
+
+  it("leave Ctrl+W to the shell and to text fields", () => {
+    assert.isNull(resolve(ctrlW, { terminalFocus: true, terminalOpen: true }));
+    assert.isNull(resolve(ctrlW, { editableFocus: true }));
+  });
+
+  it("close with Ctrl+W outside text fields and with Ctrl+Shift+W anywhere", () => {
+    assert.strictEqual(resolve(ctrlW, { editableFocus: false }), "rightPanel.close");
+    assert.strictEqual(resolve(ctrlShiftW, { editableFocus: true }), "rightPanel.close");
+    assert.strictEqual(
+      resolve(ctrlShiftW, { terminalFocus: true, terminalOpen: true }),
+      "terminal.close",
+    );
+  });
+
+  it("keep Cmd+W closing everything on macOS", () => {
+    const cmdW = event({ key: "w", metaKey: true });
+    assert.strictEqual(resolve(cmdW, { editableFocus: true }, "MacIntel"), "rightPanel.close");
+    assert.strictEqual(
+      resolve(cmdW, { terminalFocus: true, terminalOpen: true }, "MacIntel"),
+      "terminal.close",
+    );
+  });
+});
+
 describe("thread undo shortcut", () => {
   it("leaves native undo alone inside text fields and terminals", () => {
     assert.isNull(
