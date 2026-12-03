@@ -75,8 +75,6 @@ import * as TaskFolders from "../workspace/TaskFolders.ts";
 
 // The agent waits for its branch name; a rate-limited provider would hold it for minutes.
 const BRANCH_NAME_TIMEOUT = "20 seconds";
-/** How long a new bare-container worktree waits for its branch name before using the temporary one. */
-const BRANCH_FOLDER_NAME_WAIT = "5 seconds";
 
 export type ThreadLaunchWorkspaceStrategy =
   | { readonly type: "root"; readonly branch?: string | undefined }
@@ -907,13 +905,12 @@ const make = Effect.gen(function* () {
               ok ? undefined : (detail ?? "submodule checkout failed"),
             ),
         };
-        // In a bare container the folder takes the generated name when it comes in time.
+        // In a bare container the folder takes the generated name unless naming fails.
         const namedPath =
           taskPlan === null && branchName !== null
             ? yield* branchNamedWorktreePath(
                 project.workspaceRoot,
                 Fiber.join(branchName).pipe(Effect.map((named) => named.branch)),
-                BRANCH_FOLDER_NAME_WAIT,
               ).pipe(
                 Effect.provideService(FileSystem.FileSystem, fileSystem),
                 Effect.provideService(Path.Path, path),
