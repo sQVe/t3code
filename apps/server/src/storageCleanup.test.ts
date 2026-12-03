@@ -362,6 +362,7 @@ const cleanupFixture = (
     };
     let threads = [shell({ branch: "feature", worktreePath: worktree })];
     let deletedThreads: OrchestrationV2ThreadShell[] = [];
+    let deletedThreadsRoot = repo;
     let storedWorktreePaths: string[] = [worktree];
     let projectRoots = [repo];
     let editBeforeRemoval = false;
@@ -513,7 +514,7 @@ const cleanupFixture = (
                     : strings.join("").includes("deleted_at IS NOT NULL")
                       ? deletedThreads.map((thread) => ({
                           payload_json: JSON.stringify(thread),
-                          workspaceRoot: repo,
+                          workspaceRoot: deletedThreadsRoot,
                         }))
                       : strings.join("").includes('AS "worktreePath"')
                         ? [
@@ -606,8 +607,9 @@ const cleanupFixture = (
       setScheduledThreadIds: (next: string[]) => {
         scheduledThreadIds = next;
       },
-      setDeletedThreads: (next: OrchestrationV2ThreadShell[]) => {
+      setDeletedThreads: (next: OrchestrationV2ThreadShell[], workspaceRoot = repo) => {
         deletedThreads = next;
+        deletedThreadsRoot = workspaceRoot;
       },
       setStoredWorktreePaths: (paths: string[]) => {
         storedWorktreePaths = paths;
@@ -2308,6 +2310,104 @@ describe("deleted thread worktrees", () => {
       });
       expect(yield* fixture.fs.exists(fixture.worktree)).toBe(true);
     }).pipe(Effect.provide(cleanupTestLayer)),
+  );
+});
+
+describe("bare container worktrees", () => {
+  const deletedOwner = (worktreePath: string) =>
+    shell({ branch: "feature", worktreePath, deletedAt: at(-DAY_MS) });
+  const containerFixture = Effect.fnUntraced(function* (devHome: boolean) {
+    const fs = yield* FileSystem.FileSystem;
+    const config = yield* ServerConfig.ServerConfig;
+    const devCheckout = yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-dev-checkout-" });
+    yield* fs.writeFileString(`${devCheckout}/.git`, "gitdir: /repo/.git/worktrees/dev\n");
+    const baseDir = devHome ? `${devCheckout}/.t3` : config.baseDir;
+    const fixture = yield* cleanupFixture({
+      ...DEFAULT_SERVER_SETTINGS.storageCleanup,
+      worktreeAfterDays: null,
+      worktreeOnDelete: true,
+    }).pipe(
+      Effect.provideService(ServerConfig.ServerConfig, {
+        ...config,
+        baseDir,
+        worktreesDir: `${baseDir}/worktrees`,
+      }),
+    );
+    const container = yield* fs.realPath(
+      yield* fs.makeTempDirectoryScoped({ prefix: "cleanup-container-" }),
+    );
+    yield* fixture.command(container, ["clone", "--bare", "--quiet", fixture.repo, ".bare"]);
+    yield* fs.writeFileString(`${container}/.git`, "gitdir: ./.bare\n");
+    yield* fixture.command(container, ["worktree", "add", "main", "main"]);
+    yield* fixture.command(container, ["worktree", "add", "feature", "feature"]);
+    yield* fixture.command(container, ["worktree", "add", "-b", "unused", "unused"]);
+    yield* fs.utimes(`${container}/unused`, 1, 1);
+    fixture.setThreads([]);
+    return {
+      fixture,
+      checkout: `${container}/main`,
+      sibling: `${container}/feature`,
+      unused: `${container}/unused`,
+    };
+  });
+
+  it.effect(
+    "removes a deleted thread's sibling with ignored files, and leaves unused siblings alone",
+    () =>
+      Effect.gen(function* () {
+        yield* TestClock.setTime(NOW_MS);
+        const { fixture, checkout, sibling, unused } = yield* containerFixture(false);
+        fixture.setProjectRoots([checkout]);
+        fixture.setDeletedThreads([deletedOwner(sibling)], checkout);
+        yield* fixture.fs.writeFileString(`${sibling}/.env`, "SECRET=1\n");
+
+        const { entries } = yield* fixture.service.runNow;
+
+        expect(entries).toEqual([expect.objectContaining({ path: sibling, outcome: "removed" })]);
+        expect(yield* fixture.fs.exists(sibling)).toBe(false);
+        expect(yield* fixture.fs.exists(unused)).toBe(true);
+        expect(yield* fixture.fs.exists(checkout)).toBe(true);
+      }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+  );
+
+  it.effect.each([
+    { case: "another project's container", devHome: false },
+    { case: "a git worktree's dev home", devHome: true },
+  ])("keeps a deleted thread's container sibling for $case", ({ devHome }) =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const { fixture, checkout, sibling } = yield* containerFixture(devHome);
+      const projectRoot = devHome ? checkout : fixture.repo;
+      fixture.setProjectRoots([projectRoot]);
+      fixture.setDeletedThreads([deletedOwner(sibling)], projectRoot);
+
+      const { entries } = yield* fixture.service.runNow;
+
+      expect(entries).toEqual([
+        expect.objectContaining({
+          path: sibling,
+          outcome: "kept",
+          reason: "Outside the managed worktree folder",
+        }),
+      ]);
+      expect(yield* fixture.fs.exists(sibling)).toBe(true);
+    }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+  );
+
+  it.effect("keeps a container's default checkout that a deleted thread used", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const { fixture, checkout } = yield* containerFixture(false);
+      fixture.setProjectRoots([checkout]);
+      fixture.setDeletedThreads(
+        [shell({ branch: "main", worktreePath: checkout, deletedAt: at(-DAY_MS) })],
+        checkout,
+      );
+
+      yield* fixture.service.runNow;
+
+      expect(yield* fixture.fs.exists(checkout)).toBe(true);
+    }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
   );
 });
 

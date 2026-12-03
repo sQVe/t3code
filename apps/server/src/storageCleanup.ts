@@ -46,6 +46,7 @@ import * as ServerConfig from "./config.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
+import { findBareContainer } from "./project/bareContainer.ts";
 import { scratchFolderRoot } from "./project/ManagedProjectFolders.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
@@ -952,7 +953,9 @@ const make = Effect.gen(function* () {
       args: ["rev-parse", "--git-common-dir"],
     });
     const resolved = path.resolve(worktreePath, commonDir.stdout.trim());
-    return path.basename(resolved) === ".git" ? path.dirname(resolved) : resolved;
+    if (path.basename(resolved) === ".git") return { cwd: path.dirname(resolved), env: {} };
+    // Git runs with safe.bareRepository=explicit, so a bare repository opens only when named.
+    return { cwd: resolved, env: { GIT_DIR: resolved } };
   });
 
   const localChangesReason = Effect.fn("StorageCleanup.localChangesReason")(function* (
@@ -1121,11 +1124,13 @@ const make = Effect.gen(function* () {
     cwd: string,
     args: string[],
     command: string,
+    env: NodeJS.ProcessEnv = {},
   ) {
     const result = yield* git.execute({
       operation: "StorageCleanup.cleanupGit",
       cwd,
       args,
+      env,
       allowNonZeroExit: true,
       timeoutMs: 300_000,
     });
@@ -1290,16 +1295,31 @@ const make = Effect.gen(function* () {
         return "thread has a scheduled task";
       return null;
     });
+    // Checkouts next to the project's own checkout in a bare container count as managed.
+    const inProjectBareContainer = Effect.fn("StorageCleanup.inProjectBareContainer")(function* (
+      realPath: string,
+      projectRoot: string | undefined,
+    ) {
+      if (isWorktreeDevHome || projectRoot === undefined) return false;
+      const found = yield* findBareContainer(projectRoot).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      );
+      return Option.isSome(found) && path.dirname(realPath) === found.value.container;
+    });
     const worktreePathReason = Effect.fn("StorageCleanup.worktreePathReason")(function* (
       worktreePath: string,
+      projectRoot?: string,
     ) {
       // Allow symlinked parents, never a symlinked worktree directory.
       const realPath = yield* fs.realPath(worktreePath);
       const realParent = yield* fs.realPath(path.dirname(worktreePath));
       if (realPath !== path.join(realParent, path.basename(worktreePath)))
         return "worktree is a symbolic link";
-      if (!roots.some((root) => inside(root, realPath)))
-        return "outside the managed worktree folder";
+      const managed =
+        roots.some((root) => inside(root, realPath)) ||
+        (yield* inProjectBareContainer(realPath, projectRoot));
+      if (!managed) return "outside the managed worktree folder";
       const linked = yield* isLinkedWorktree(worktreePath).pipe(
         Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed(false)),
       );
@@ -1749,7 +1769,7 @@ const make = Effect.gen(function* () {
             }),
           );
         }
-        const pathReason = yield* worktreePathReason(worktreePath);
+        const pathReason = yield* worktreePathReason(worktreePath, project.workspaceRoot);
         if (pathReason !== null) return keep(pathReason);
         if (yield* containsProjectRoot(worktreePaths, [project, ...snapshot.projects]))
           return keep("contains a project checkout");
@@ -1921,7 +1941,7 @@ const make = Effect.gen(function* () {
         yield* withWorkspaceLease(
           worktreePath,
           Effect.gen(function* () {
-            const pathReason = yield* worktreePathReason(worktreePath);
+            const pathReason = yield* worktreePathReason(worktreePath, project.workspaceRoot);
             if (pathReason !== null) return keep(pathReason);
             const blockedWhileMeasuring = yield* blockedSinceCheck();
             if (blockedWhileMeasuring !== null) return keep(blockedWhileMeasuring);
@@ -1948,12 +1968,18 @@ const make = Effect.gen(function* () {
             const adminDir = yield* worktreeAdminDir(worktreePath);
             yield* removeLinkedWorktree({
               operation: "StorageCleanup.cleanupGit",
-              cwd: repository,
+              cwd: repository.cwd,
               worktreePath,
               // Git requires force for submodules; recursive checks above cannot make removal atomic.
               force: submodules.force,
-              execute: git.execute,
-              run: (args) => cleanupGit(repository, [...args], "git worktree remove"),
+              execute: (request) =>
+                git.execute(
+                  request.cwd === repository.cwd
+                    ? { ...request, env: { ...repository.env, ...request.env } }
+                    : request,
+                ),
+              run: (args) =>
+                cleanupGit(repository.cwd, [...args], "git worktree remove", repository.env),
             }).pipe(Effect.tapError(() => noteLeftover(adminDir, entry)));
             entries.push({ ...entry, outcome: "removed", reason: sentence(removalReason), bytes });
             yield* gitManager.invalidateStatus(project.workspaceRoot);
