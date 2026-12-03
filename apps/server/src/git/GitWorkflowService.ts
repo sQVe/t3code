@@ -147,8 +147,10 @@ export class GitWorkflowService extends Context.Service<
       remoteName: string,
     ) => Effect.Effect<string | null, GitCommandError>;
     readonly removeWorktree: GitVcsDriver.GitVcsDriver["Service"]["removeWorktree"];
+    /** With `path`, drops only that worktree's entry, and only once its folder is gone. */
     readonly pruneWorktrees: (input: {
       readonly cwd: string;
+      readonly path?: string;
     }) => Effect.Effect<void, GitCommandError>;
     readonly deleteLocalBranch: (
       input: GitVcsDriver.GitDeleteLocalBranchInput,
