@@ -1,4 +1,5 @@
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -90,6 +91,23 @@ export const siblingPath = Effect.fn("BareContainer.siblingPath")(function* (
   for (let suffix = 2; yield* taken(candidate); suffix++) candidate = `${base}-${suffix}`;
   return candidate;
 });
+
+/**
+ * For a repository in a bare container, waits up to `limit` for the branch name and returns its
+ * free sibling folder. Null outside a container, or when the name fails or comes too late.
+ */
+export const branchNamedWorktreePath = Effect.fn("BareContainer.branchNamedWorktreePath")(
+  function* <E>(cwd: string, name: Effect.Effect<string, E>, limit: Duration.Input) {
+    const found = yield* findBareContainer(cwd);
+    if (Option.isNone(found)) return null;
+    const branch = yield* name.pipe(
+      Effect.timeoutOption(limit),
+      Effect.orElseSucceed(() => Option.none<string>()),
+    );
+    if (Option.isNone(branch)) return null;
+    return yield* siblingPath(found.value.container, branch.value);
+  },
+);
 
 const runGit = Effect.fn("BareContainer.git")(function* (
   bareDir: string,
