@@ -30,7 +30,7 @@ concurrency:
 
 env:
   UPSTREAM: pingdotgg/t3code
-  PATCH_BRANCH: ctrl-w
+  PATCH_BRANCH: patches
   PKGBUILD: packaging/t3code-fork-bin/PKGBUILD
 
 jobs:
