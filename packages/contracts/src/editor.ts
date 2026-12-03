@@ -220,7 +220,17 @@ const hasNoComma = Schema.makeFilter((label: string) => !label.includes(","), {
   expected: "a label without commas",
 });
 
-export const CommandTemplate = TrimmedNonEmptyString.check(isCommandTemplate);
+// The first word picks the program, so a target path must never fill it.
+const hasLiteralProgram = Schema.makeFilter(
+  (template: string) => {
+    const program = splitCommandTemplate(template)?.[0];
+    return program === undefined || commandTemplatePlaceholders(program).length === 0;
+  },
+  { expected: "a command whose first word has no placeholder" },
+);
+
+export const CommandTemplate =
+  TrimmedNonEmptyString.check(isCommandTemplate).check(hasLiteralProgram);
 
 export const CustomEditor = Schema.Struct({
   label: TrimmedNonEmptyString.check(hasNoComma),

@@ -59,6 +59,12 @@ it("tells watching a pull request apart from unwatching it", () => {
   expect(watch(false)).toEqual({ feature: "thread.pull_request.watch", variant: "off" });
 });
 
+it("reports every custom editor as one variant without its label", () => {
+  expect(
+    featureUsage(WS_METHODS.shellOpenInEditor, { cwd: "/work", editor: "custom:Acme Production" }),
+  ).toEqual({ feature: "editor.open", variant: "custom" });
+});
+
 it("reads RPC variants from enums, never from paths or text", () => {
   expect(
     featureUsage(WS_METHODS.shellOpenInEditor, { cwd: "/Users/someone/secret", editor: "cursor" }),
