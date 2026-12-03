@@ -263,12 +263,18 @@ it.effect.skipIf(windowsHost)("reveals a file through a file manager command tem
     const project = yield* fs.makeTempDirectoryScoped({ prefix: "t3-file-manager-project-" });
     const file = path.join(project, "notes.md");
     yield* fs.writeFileString(file, "");
+    const numberedFile = path.join(project, "report:2026");
+    yield* fs.writeFileString(numberedFile, "");
     const spawned: ChildProcess.StandardCommand[] = [];
 
     yield* Effect.gen(function* () {
       const launcher = yield* ExternalLauncher.ExternalLauncher;
       yield* launcher.launchCommandTemplate(
         { editor: "file-manager", cwd: file, reveal: true },
+        "kitty yazi {path}",
+      );
+      yield* launcher.launchCommandTemplate(
+        { editor: "file-manager", cwd: numberedFile, reveal: true },
         "kitty yazi {path}",
       );
     }).pipe(
@@ -283,7 +289,10 @@ it.effect.skipIf(windowsHost)("reveals a file through a file manager command tem
 
     assert.deepEqual(
       spawned.map((command) => [command.command, ...command.args]),
-      [["kitty", "yazi", file]],
+      [
+        ["kitty", "yazi", file],
+        ["kitty", "yazi", numberedFile],
+      ],
     );
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
