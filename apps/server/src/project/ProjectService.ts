@@ -44,6 +44,13 @@ import { deletedProjectOverridePatch } from "../provider/ProjectSettingsOverride
 import { makeIsManagedWorktreePath } from "../worktreesDirectory.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
+import {
+  type BareContainer,
+  defaultBranch,
+  ensureDefaultCheckout,
+  findBareContainer,
+  sanitizeBranchName,
+} from "./bareContainer.ts";
 import { makeIsWorktreeContainer } from "./worktreeContainer.ts";
 import { isWithinRoot } from "../workspace/KnownWorkspaces.ts";
 import {
@@ -208,6 +215,17 @@ export const make = Effect.gen(function* () {
   const isWorktreeContainer = yield* makeIsWorktreeContainer.pipe(
     Effect.provide(ProcessRunner.layer),
   );
+  const processRunner = yield* ProcessRunner.ProcessRunner.pipe(
+    Effect.provide(ProcessRunner.layer),
+  );
+  const platform = yield* HostProcess.Platform;
+  const provideBareContainerServices = <A, E, R>(effect: Effect.Effect<A, E, R>) =>
+    effect.pipe(
+      Effect.provideService(ProcessRunner.ProcessRunner, processRunner),
+      Effect.provideService(HostProcess.Platform, platform),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
   const scope = yield* Effect.scope;
   const projectLocks = yield* KeyedLock.make<ProjectId>();
   const workspaceLocks = yield* KeyedLock.make<string>();
@@ -287,6 +305,23 @@ export const make = Effect.gen(function* () {
         ),
       );
 
+  // A bare container, its metadata or a checkout in it stands for the default checkout.
+  const bareContainerOf = Effect.fn("ProjectService.bareContainerOf")(function* (folder: string) {
+    const found = yield* findBareContainer(folder);
+    if (Option.isNone(found)) return Option.none();
+    const { container, bareDir } = found.value;
+    const real = yield* fileSystem.realPath(folder).pipe(Effect.orElseSucceed(() => folder));
+    const inContainer =
+      real === container ||
+      path.dirname(real) === container ||
+      real === bareDir ||
+      real.startsWith(bareDir + path.sep);
+    const branch = inContainer ? yield* defaultBranch(bareDir) : null;
+    if (branch === null) return Option.none();
+    const checkout = path.join(container, sanitizeBranchName(branch));
+    return Option.some({ container, bareDir, checkout });
+  }, provideBareContainerServices);
+
   const normalizeWorkspaceRoot = (input: {
     readonly projectId?: ProjectId;
     readonly workspaceRoot: string;
@@ -297,6 +332,13 @@ export const make = Effect.gen(function* () {
         createIfMissing: input.createIfMissing ?? false,
       })
       .pipe(
+        Effect.flatMap((normalized) =>
+          bareContainerOf(normalized).pipe(
+            Effect.map(
+              Option.match({ onNone: () => normalized, onSome: ({ checkout }) => checkout }),
+            ),
+          ),
+        ),
         Effect.mapError(
           (cause) =>
             new ProjectOperationError({
@@ -307,6 +349,15 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
+
+  const ensureProjectCheckout = Effect.fn("ProjectService.ensureProjectCheckout")(function* (
+    projectId: ProjectId,
+    container: BareContainer,
+  ) {
+    yield* ensureDefaultCheckout(container).pipe(
+      Effect.mapError((error) => new ProjectInvalidError({ projectId, detail: error.message })),
+    );
+  }, provideBareContainerServices);
 
   const rejectWorktreeContainer = Effect.fn("ProjectService.rejectWorktreeContainer")(function* (
     projectId: ProjectId,
@@ -586,11 +637,19 @@ export const make = Effect.gen(function* () {
   const create: ProjectService["Service"]["create"] = Effect.fn("ProjectService.create")(
     function* (input) {
       yield* rejectWslSharePath(input.projectId, input.workspaceRoot);
+      const bareContainer = yield* bareContainerOf(input.workspaceRoot);
+      if (Option.isSome(bareContainer))
+        yield* ensureProjectCheckout(input.projectId, bareContainer.value);
       const workspaceRoot = yield* normalizeWorkspaceRoot({
         projectId: input.projectId,
         workspaceRoot: input.workspaceRoot,
         createIfMissing: input.createWorkspaceRootIfMissing ?? false,
       });
+      const title =
+        Option.isSome(bareContainer) &&
+        input.title === path.basename(path.resolve(input.workspaceRoot))
+          ? path.basename(bareContainer.value.container)
+          : input.title;
       yield* rejectWorktreeContainer(input.projectId, workspaceRoot);
       const trackedFolders = yield* normalizeTrackedFolders(
         input.projectId,
@@ -602,7 +661,7 @@ export const make = Effect.gen(function* () {
           type: "project.create",
           commandId: input.commandId,
           projectId: input.projectId,
-          title: input.title,
+          title,
           workspaceRoot,
           ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
           trackedFolders,
