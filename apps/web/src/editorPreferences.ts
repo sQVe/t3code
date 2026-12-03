@@ -2,6 +2,7 @@ import {
   AuthOrchestrationOperateScope,
   EDITORS,
   EditorId,
+  isCustomEditorId,
   EnvironmentAuthorizationError,
   EnvironmentId,
 } from "@t3tools/contracts";
@@ -57,13 +58,24 @@ export class PreferredEditorUnavailableError extends Schema.TaggedError<Preferre
   }
 }
 
+// A configured custom editor is a better default than the file manager.
+function defaultEditor(availableEditors: ReadonlyArray<EditorId>): EditorId | null {
+  const builtIn = EDITORS.find(
+    (editor) => editor.id !== "file-manager" && availableEditors.includes(editor.id),
+  );
+  const custom = availableEditors.find(isCustomEditorId);
+  const fileManager = availableEditors.includes("file-manager") ? "file-manager" : undefined;
+
+  return builtIn?.id ?? custom ?? fileManager ?? null;
+}
+
 export function usePreferredEditor(availableEditors: ReadonlyArray<EditorId>) {
   const [lastEditor, setLastEditor] = useLocalStorage(LAST_EDITOR_KEY, null, EditorId);
 
   const effectiveEditor =
     lastEditor && availableEditors.includes(lastEditor)
       ? lastEditor
-      : (EDITORS.find((editor) => availableEditors.includes(editor.id))?.id ?? null);
+      : defaultEditor(availableEditors);
 
   return [effectiveEditor, setLastEditor] as const;
 }
@@ -77,7 +89,7 @@ function resolveAndPersistPreferredEditor(availableEditors: readonly EditorId[])
     console.warn("Could not read the preferred editor.", error);
   }
   if (stored && availableEditorIds.has(stored)) return stored;
-  const editor = EDITORS.find((editor) => availableEditorIds.has(editor.id))?.id ?? null;
+  const editor = defaultEditor(availableEditors);
   if (editor) {
     try {
       setLocalStorageItem(LAST_EDITOR_KEY, editor, EditorId);

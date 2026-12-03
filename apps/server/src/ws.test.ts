@@ -204,12 +204,18 @@ import {
 } from "./ws.ts";
 
 const snapshotConfig = (fields: Partial<ServerConfig>) =>
-  ({ availableEditors: [], settings: {}, ...fields }) as unknown as ServerConfig;
+  ({
+    availableEditors: [],
+    ...fields,
+    settings: { customEditors: [], ...fields.settings },
+  }) as unknown as ServerConfig;
 
 const settingsUpdated = (settings: object): ServerConfigStreamEvent => ({
   version: 1,
   type: "settingsUpdated",
-  payload: { settings: settings as ServerConfig["settings"] },
+  payload: {
+    settings: { customEditors: [], ...settings } as unknown as ServerConfig["settings"],
+  },
 });
 
 it.effect("resends late editors without rolling back updates already sent", () =>
@@ -239,8 +245,45 @@ it.effect("resends late editors without rolling back updates already sent", () =
     if (second?.type === "snapshot") {
       assert.deepEqual(second.config.availableEditors, ["file-manager"]);
       assert.equal(second.config.shellRevealInFileManagerKind, "file-explorer");
-      assert.deepEqual(second.config.settings, { enableProviderUpdateChecks: false } as never);
+      assert.deepEqual(second.config.settings, {
+        customEditors: [],
+        enableProviderUpdateChecks: false,
+      } as never);
     }
+  }),
+);
+
+it.effect("adds configured custom editors to late editors and settings updates", () =>
+  Effect.gen(function* () {
+    const neovim = { label: "Neovim", command: "nvim {path}" };
+    const events = yield* withLateConfigDiscovery(
+      snapshotConfig({
+        availableEditors: ["zed", "custom:Neovim"],
+        settings: { customEditors: [neovim] } as never,
+      }),
+      Stream.make(
+        settingsUpdated({ customEditors: [neovim] }),
+        settingsUpdated({ customEditors: [{ label: "Helix", command: "hx {path}" }] }),
+      ),
+      {
+        resolveAvailableEditors: () => Effect.succeed(["zed"]),
+        resolveFileManagerRevealKind: () => Effect.undefined,
+      },
+      { resolveTargets: () => Effect.succeed([]) },
+      { resolve: () => Effect.succeed([]) },
+    ).pipe(Stream.runCollect);
+
+    const lastSnapshot = Array.from(events)
+      .filter((event) => event.type === "snapshot")
+      .at(-1);
+    assert.deepEqual(
+      Array.from(events, (event) => event.type),
+      ["settingsUpdated", "snapshot"],
+    );
+    assert.deepEqual(
+      lastSnapshot?.type === "snapshot" ? lastSnapshot.config.availableEditors : undefined,
+      ["zed", "custom:Helix"],
+    );
   }),
 );
 

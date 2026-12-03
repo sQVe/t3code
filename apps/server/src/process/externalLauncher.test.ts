@@ -161,6 +161,67 @@ it.effect.skipIf(windowsHost)("opens home-relative targets using the server home
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect.skipIf(windowsHost)("opens a custom editor with its command template filled", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-custom-editor-" });
+    yield* fs.writeFileString(path.join(bin, "kitty"), "#!/bin/sh\n");
+    yield* fs.chmod(path.join(bin, "kitty"), 0o755);
+    const project = yield* fs.makeTempDirectoryScoped({ prefix: "t3-custom-project-" });
+    const file = path.join(project, "main file.ts");
+    yield* fs.writeFileString(file, "");
+    const editor = {
+      label: "Neovim",
+      command: "kitty --directory {dir} nvim +{line} {path}",
+    };
+    const spawned: ChildProcess.StandardCommand[] = [];
+
+    yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      yield* launcher.launchCustomEditor({ editor: "custom:Neovim", cwd: `${file}:12` }, editor);
+      yield* launcher.launchCustomEditor(
+        { editor: "custom:Neovim", cwd: file, position: { line: 3, column: 2 } },
+        editor,
+      );
+      yield* launcher.launchCustomEditor({ editor: "custom:Neovim", cwd: project }, editor);
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "linux",
+          env: { PATH: bin },
+          onSpawn: (command) => spawned.push(command),
+        }),
+      ),
+    );
+
+    assert.deepEqual(
+      spawned.map((command) => [command.command, ...command.args]),
+      [
+        ["kitty", "--directory", project, "nvim", "+12", file],
+        ["kitty", "--directory", project, "nvim", "+3", file],
+        ["kitty", "--directory", project, "nvim", project],
+      ],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect.skipIf(windowsHost)("reports a custom editor whose command is not installed", () =>
+  Effect.gen(function* () {
+    const result = yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      return yield* launcher
+        .launchCustomEditor(
+          { editor: "custom:Missing", cwd: "/workspace" },
+          { label: "Missing", command: "t3-missing-editor {path}" },
+        )
+        .pipe(Effect.flip);
+    }).pipe(Effect.provide(layerTest({ platform: "linux", env: { PATH: "/nonexistent" } })));
+
+    assert.equal(result._tag, "ExternalLauncherCommandNotFoundError");
+  }),
+);
+
 it.effect.skipIf(windowsHost)("reports a Finder reveal that open -R rejects", () =>
   Effect.gen(function* () {
     const fileSystem = yield* FileSystem.FileSystem;

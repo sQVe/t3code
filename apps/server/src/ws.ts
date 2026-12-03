@@ -49,6 +49,10 @@ import {
   type DiscoveredLocalServerList,
   type EditorId,
   type FileManagerRevealKind,
+  customEditorId,
+  isCustomEditorId,
+  type LaunchEditorInput,
+  withCustomEditors,
   type OrchestrationV2Command,
   type GitActionProgressEvent,
   type GitManagerServiceError,
@@ -361,6 +365,7 @@ export const withLateConfigDiscovery = <E, R>(
   directEndpoints: Pick<DirectEndpoints.DirectEndpoints["Service"], "resolve">,
 ) => {
   const lateEditorConfig = Stream.fromEffect(launcher.resolveAvailableEditors()).pipe(
+    Stream.map((editors) => withCustomEditors(editors, config.settings.customEditors)),
     Stream.filter(
       (editors) =>
         editors.join() !== config.availableEditors.join() ||
@@ -406,7 +411,14 @@ export const withLateConfigDiscovery = <E, R>(
               shellRevealInFileManagerKind: _revealKind,
               ...rest
             } = current;
-            const next = { ...rest, ...event.editorConfig };
+            const next = {
+              ...rest,
+              ...event.editorConfig,
+              availableEditors: withCustomEditors(
+                event.editorConfig.availableEditors,
+                current.settings.customEditors,
+              ),
+            };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
           }
           case "remoteOpenTargetsResolved": {
@@ -424,8 +436,18 @@ export const withLateConfigDiscovery = <E, R>(
             return [{ ...current, ...event.payload }, [event]];
           case "providerStatuses":
             return [{ ...current, providers: event.payload.providers }, [event]];
-          case "settingsUpdated":
-            return [{ ...current, settings: event.payload.settings }, [event]];
+          case "settingsUpdated": {
+            const next = { ...current, settings: event.payload.settings };
+            const availableEditors = withCustomEditors(
+              current.availableEditors,
+              next.settings.customEditors,
+            );
+            if (availableEditors.join() === current.availableEditors.join()) {
+              return [next, [event]];
+            }
+            const withEditors = { ...next, availableEditors };
+            return [withEditors, [{ version: 1, type: "snapshot", config: withEditors }]];
+          }
           // Themes and usage-limit sources survive snapshots because snapshots never include them.
           default:
             return [current, [event]];
@@ -1593,6 +1615,20 @@ export const layerWsRpc = (
       const storageCleanup = yield* StorageCleanup.StorageCleanup;
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
+      const launchCustomEditor = (input: LaunchEditorInput) =>
+        serverSettings.getSettings.pipe(
+          Effect.map((settings) =>
+            settings.customEditors.find((editor) => customEditorId(editor) === input.editor),
+          ),
+          Effect.orElseSucceed(() => undefined),
+          Effect.flatMap((editor) =>
+            editor === undefined
+              ? Effect.fail(
+                  new ExternalLauncher.ExternalLauncherUnknownEditorError({ editor: input.editor }),
+                )
+              : externalLauncher.launchCustomEditor(input, editor),
+          ),
+        );
       const hostEnvironment = yield* HostProcess.Environment;
       const secretResolver = yield* SecretResolver.SecretResolver;
       const peerLinks = yield* PeerLinks.PeerLinks;
@@ -1925,6 +1961,7 @@ export const layerWsRpc = (
           issues: keybindingsConfig.issues,
           providers,
           ...discovery,
+          availableEditors: withCustomEditors(discovery.availableEditors, settings.customEditors),
           observability: {
             logsDirectoryPath: config.logsDir,
             localTracingEnabled: true,
@@ -3219,7 +3256,10 @@ export const layerWsRpc = (
                 }),
             ),
           ),
-        [WS_METHODS.shellOpenInEditor]: (input) => externalLauncher.launchEditor(input),
+        [WS_METHODS.shellOpenInEditor]: (input) =>
+          isCustomEditorId(input.editor)
+            ? launchCustomEditor(input)
+            : externalLauncher.launchEditor(input),
         [WS_METHODS.filesystemGetMetadata]: (input) => workspaceFileSystem.getMetadata(input),
         [WS_METHODS.filesystemBrowse]: (input) =>
           workspaceEntries.browse(input).pipe(

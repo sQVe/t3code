@@ -1,7 +1,7 @@
 import {
   AuthOrchestrationOperateScope,
   buildRemoteOpenUrl,
-  EDITORS,
+  editorLabel,
   type ContextMenuItem,
   type EditorId,
   type EnvironmentId,
@@ -63,8 +63,6 @@ export function resolveFileContextMenuAbsolutePath(target: FileContextMenuTarget
   return resolvePathLinkTarget(workspaceFilePath, target.workspaceRoot);
 }
 
-const EDITOR_LABEL_BY_ID = new Map(EDITORS.map((editor) => [editor.id, editor.label]));
-
 export interface FileContextMenuCapabilities {
   readonly revealLabel: string | undefined;
   readonly canOpenDefault: boolean;
@@ -102,7 +100,7 @@ function buildFileContextMenuItems(input: {
         const iconImage = input.editorIcons.get(editorId);
         return {
           id: `editor:${editorId}` as FileContextMenuAction,
-          label: EDITOR_LABEL_BY_ID.get(editorId) ?? editorId,
+          label: editorLabel(editorId) ?? editorId,
           ...(iconImage === undefined ? {} : { iconImage }),
         };
       }),
@@ -147,7 +145,7 @@ export function useFileContextMenu(environmentId: EnvironmentId | null) {
   const editorFailureTitle = (editor: EditorId) =>
     resolve(
       msg("Could not open in {editor}", {
-        editor: EDITOR_LABEL_BY_ID.get(editor) ?? editor,
+        editor: editorLabel(editor) ?? editor,
       }),
     );
 

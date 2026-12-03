@@ -1,11 +1,9 @@
-import { EDITORS, type EditorId } from "@t3tools/contracts";
+import { editorLabel, type EditorId } from "@t3tools/contracts";
 
 import { getLocalFileManagerName } from "~/lib/utils";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "./i18n/messages";
-
-const editorLabels = new Map<EditorId, string>(EDITORS.map((editor) => [editor.id, editor.label]));
 
 export function editorLabelForPlatform(
   editorId: EditorId,
@@ -16,9 +14,7 @@ export function editorLabelForPlatform(
     return getLocalFileManagerName(platform, resolve);
   }
 
-  return (
-    editorLabels.get(editorId) ?? resolve(msg("Editor", { $context: "noun, a code editor app" }))
-  );
+  return editorLabel(editorId) ?? resolve(msg("Editor", { $context: "noun, a code editor app" }));
 }
 
 export function openInEditorMenuLabel(
@@ -30,7 +26,7 @@ export function openInEditorMenuLabel(
     : resolve(
         msg("Open in {editor}", {
           editor:
-            editorLabels.get(editorId) ??
+            editorLabel(editorId) ??
             resolve(msg("Editor", { $context: "noun, a code editor app" })),
         }),
       );
