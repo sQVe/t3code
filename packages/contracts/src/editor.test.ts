@@ -84,3 +84,21 @@ describe("ServerSettings.customEditors", () => {
     expect(settings.worktreesDirectory).toBe("/work");
   });
 });
+
+describe("ServerSettings.fileManagerCommand", () => {
+  it("keeps a valid command template", () => {
+    expect(
+      decodeServerSettings({ fileManagerCommand: "kitty yazi {path}" }).fileManagerCommand,
+    ).toBe("kitty yazi {path}");
+  });
+
+  it("drops an invalid command template and keeps other settings", () => {
+    const settings = decodeServerSettings({
+      worktreesDirectory: "/work",
+      fileManagerCommand: "yazi {file}",
+    });
+
+    expect(settings.fileManagerCommand).toBeUndefined();
+    expect(settings.worktreesDirectory).toBe("/work");
+  });
+});

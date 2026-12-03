@@ -1,4 +1,11 @@
-import { commandTemplatePlaceholders, splitCommandTemplate } from "@t3tools/contracts";
+import {
+  commandTemplatePlaceholders,
+  customEditorId,
+  isCustomEditorId,
+  splitCommandTemplate,
+  type EditorId,
+  type ServerSettings,
+} from "@t3tools/contracts";
 
 export interface CustomEditorTarget {
   readonly path: string;
@@ -30,4 +37,16 @@ export function expandCustomEditorCommand(
 
     return [word.replace(PLACEHOLDER_PATTERN, (_match, name: string) => values.get(name) ?? "")];
   });
+}
+
+/** The configured command template that replaces an editor's own launch, if any. */
+export function configuredEditorCommand(
+  editor: EditorId,
+  settings: Pick<ServerSettings, "customEditors" | "fileManagerCommand">,
+): string | undefined {
+  if (isCustomEditorId(editor)) {
+    return settings.customEditors.find((custom) => customEditorId(custom) === editor)?.command;
+  }
+
+  return editor === "file-manager" ? settings.fileManagerCommand : undefined;
 }
