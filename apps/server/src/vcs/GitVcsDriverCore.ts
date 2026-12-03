@@ -78,6 +78,7 @@ import {
 } from "./VcsProcess.ts";
 import { makeWorktreeCheckoutCache } from "./worktreeCheckoutCache.ts";
 import { removeLinkedWorktree, WORKTREE_REMOVE_TIMEOUT_MS } from "./worktreeRemoval.ts";
+import { findBareContainer, siblingPath } from "../project/bareContainer.ts";
 import { resolveWorktreesDirectory } from "../worktreesDirectory.ts";
 import {
   parseRemoteNames,
@@ -10904,6 +10905,15 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const targetBranch = input.newRefName ?? input.refName;
     const resolveWorktreePath = Effect.gen(function* () {
       if (input.path != null) return input.path;
+      const bareContainer = yield* findBareContainer(input.cwd).pipe(
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+        Effect.provideService(Path.Path, path),
+      );
+      if (Option.isSome(bareContainer))
+        return yield* siblingPath(bareContainer.value.container, targetBranch).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.provideService(Path.Path, path),
+        );
       // Resolve sub/.. before taking the basename.
       const repoName = path.basename(path.resolve(input.cwd));
       const parentDir = resolveWorktreesDirectory(
