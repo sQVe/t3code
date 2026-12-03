@@ -71,6 +71,7 @@ import {
   expandProviderModelCapabilities,
   serverConfigSnapshotDigest,
   type ServerProvider,
+  type ServerConfig,
 } from "@t3tools/contracts/server";
 import {
   SERVER_SETTINGS_DEFAULTS_DIGEST,
@@ -168,6 +169,7 @@ import {
   subscribeOrchestrationV2Shell,
   subscribeOrchestrationV2Thread,
   WS_RPC_SERVER_OPTIONS,
+  withLateConfigDiscovery,
 } from "./ws.ts";
 
 it("sameProvidersIgnoringCheckedAt ignores volatile check stamps but catches real and legacy snapshot changes", () => {
@@ -525,6 +527,62 @@ const ReplayTestLayer = Layer.mergeAll(
   ThreadViewers.layer,
   CommandOutputHub.layer,
 ).pipe(Layer.provideMerge(makeMcpTestBaseLayer({ prefix: "t3-ws-replay-" })));
+
+const snapshotConfig = (fields: Partial<ServerConfig>) =>
+  ({
+    availableEditors: [],
+    environment: { label: "Test" },
+    ...fields,
+    settings: { customEditors: [], ...fields.settings },
+  }) as unknown as ServerConfig;
+
+const settingsUpdated = (settings: object): ServerConfigStreamEvent => ({
+  version: 1,
+  type: "settingsUpdated",
+  payload: {
+    settings: { customEditors: [], ...settings } as unknown as ServerConfig["settings"],
+  },
+});
+
+it.effect("adds configured custom editors to late editors and settings updates", () =>
+  Effect.gen(function* () {
+    const neovim = { label: "Neovim", command: "nvim {path}" };
+    const events = yield* withLateConfigDiscovery(
+      snapshotConfig({
+        availableEditors: ["zed", "custom:Neovim"],
+        settings: { customEditors: [neovim] } as never,
+      }),
+      Stream.make(
+        settingsUpdated({ customEditors: [neovim] }),
+        settingsUpdated({ customEditors: [{ label: "Helix", command: "hx {path}" }] }),
+      ),
+      {
+        resolveAvailableEditors: () => Effect.succeed(["zed"]),
+        resolveFileManagerRevealKind: () => Effect.undefined,
+      },
+      { resolveTargets: () => Effect.succeed([]) },
+      { resolve: () => Effect.succeed([]) },
+      Effect.succeed("Test"),
+      Effect.succeedNone,
+    ).pipe(Stream.runCollect);
+
+    const lastSnapshot = Array.from(events)
+      .filter((event) => event.type === "snapshot")
+      .at(-1);
+    assert.deepEqual(
+      Array.from(events, (event) => event.type),
+      ["settingsUpdated", "snapshot"],
+    );
+    assert.deepEqual(
+      lastSnapshot?.type === "snapshot" ? lastSnapshot.config.availableEditors : undefined,
+      ["zed", "custom:Helix"],
+    );
+  }),
+);
+
+const ReplayTestLayer = OrchestrationEventStore.layer.pipe(
+  Layer.provideMerge(SqlitePersistence.layerMemory),
+);
 
 const resumeSkipsUnknownTypes = (scope: "thread" | "shell") =>
   Effect.gen(function* () {

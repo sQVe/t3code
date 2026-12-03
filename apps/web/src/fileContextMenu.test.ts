@@ -6,7 +6,7 @@ import type { RemoteOpenResolution } from "./remoteOpen";
 
 const state = vi.hoisted(() => ({
   config: {
-    availableEditors: ["cursor", "file-manager"],
+    availableEditors: ["cursor", "custom:Neovim", "file-manager"],
     shellRevealInFileManager: true,
     shellRevealInFileManagerKind: "files",
     environment: { platform: { os: "linux" } },
@@ -111,5 +111,22 @@ describe("useFileContextMenu", () => {
         },
       ],
     ]);
+  });
+
+  it("lists a custom editor by its label and opens it on the server host", async () => {
+    state.remoteOpen = { state: { mode: "local-exec" }, isResolved: true };
+    state.openInEditor.mockClear();
+    const menu = useFileContextMenu(BASE_TARGET.environmentId);
+
+    const openWith = menu.buildItems(BASE_TARGET).find((item) => item.id === "open-with");
+    expect(openWith?.children).toEqual([
+      { id: "editor:cursor", label: "Cursor" },
+      { id: "editor:custom:Neovim", label: "Neovim" },
+    ]);
+    await menu.activate("editor:custom:Neovim", BASE_TARGET);
+    expect(state.openInEditor).toHaveBeenCalledExactlyOnceWith({
+      environmentId: BASE_TARGET.environmentId,
+      input: { cwd: "/workspace/project/src/index.ts", editor: "custom:Neovim" },
+    });
   });
 });

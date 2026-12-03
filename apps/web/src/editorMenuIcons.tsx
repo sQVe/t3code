@@ -3,7 +3,7 @@ import { useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 
-import { editorIconOptions } from "./components/editorIcons";
+import { availableEditorIconOptions } from "./components/editorIcons";
 
 const ICON_PIXELS = 32;
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -12,7 +12,7 @@ const NO_ICONS: ReadonlyMap<EditorId, string> = new Map();
 // Logos are styled by Tailwind and the theme, so render them in the document and inline the
 // computed paint before rasterizing; native menus only accept bitmaps.
 async function rasterizeEditorIcon(editor: EditorId): Promise<string | null> {
-  const option = editorIconOptions(navigator.platform).find(({ value }) => value === editor);
+  const [option] = availableEditorIconOptions(navigator.platform, [editor]);
   if (option === undefined) return null;
   const host = document.createElement("div");
   host.setAttribute("aria-hidden", "true");
