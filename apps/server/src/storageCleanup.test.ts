@@ -871,6 +871,48 @@ it.live.each(["repository", "uppercase", "bare"] as const)(
     ),
 );
 
+describe("manual worktree removal", () => {
+  it.live.each([
+    { keepWhen: "uncommitted-changes", file: "tracked.txt", kept: true },
+    { keepWhen: "uncommitted-changes", file: "untracked.txt", kept: true },
+    { keepWhen: "uncommitted-changes", file: ".env", kept: false },
+    { keepWhen: "any-local-files", file: ".env", kept: true },
+    { keepWhen: "tracked-changes", file: "untracked.txt", kept: false },
+  ] as const)("applies $keepWhen to a change in $file", ({ keepWhen, file, kept }) =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, repo, worktree, setPolicy } = yield* cleanupFixture();
+        setPolicy(keepWhen);
+        yield* fs.writeFileString(`${worktree}/${file}`, "local work\n");
+        const reason = yield* service.removalKeepReason({ cwd: repo, path: worktree });
+        expect(reason !== null).toBe(kept);
+      }),
+    ),
+  );
+
+  it.live("refuses a project's folder even when forced", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, repo, worktree, setProjectRoots } = yield* cleanupFixture();
+        setProjectRoots([repo, worktree]);
+        expect(yield* service.removalKeepReason({ cwd: repo, path: worktree, force: true })).toBe(
+          "is a project's folder",
+        );
+      }),
+    ),
+  );
+
+  it.live("allows a worktree whose folder is already gone", () =>
+    runCleanupTest(
+      Effect.gen(function* () {
+        const { service, fs, repo, worktree } = yield* cleanupFixture();
+        yield* fs.remove(worktree, { recursive: true });
+        expect(yield* service.removalKeepReason({ cwd: repo, path: worktree })).toBeNull();
+      }),
+    ),
+  );
+});
+
 const submoduleCleanupFixture = () =>
   Effect.gen(function* () {
     const fixture = yield* cleanupFixture();

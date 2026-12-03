@@ -325,6 +325,15 @@ export class StorageCleanup extends Context.Service<
     readonly latestReport: Effect.Effect<StorageCleanupReport | null>;
     readonly reports: Stream.Stream<StorageCleanupReport | null>;
     readonly drain: Effect.Effect<void>;
+    /** Why a manual removal must keep the worktree; forcing skips only the keep rule. */
+    readonly removalKeepReason: (input: {
+      readonly cwd: string;
+      readonly path: string;
+      readonly force?: boolean;
+    }) => Effect.Effect<
+      string | null,
+      GitCommandError | PlatformError | ProjectStore.ProjectStoreV2Error | ServerSettingsError
+    >;
   }
 >()("t3/storageCleanup") {}
 
@@ -552,6 +561,23 @@ const make = Effect.gen(function* () {
       if (contains(realPath)) return true;
     }
     return false;
+  });
+
+  const removalKeepReason = Effect.fn("StorageCleanup.removalKeepReason")(function* (input: {
+    readonly cwd: string;
+    readonly path: string;
+    readonly force?: boolean;
+  }) {
+    const projects = yield* projectStore.listShells();
+    if (yield* containsProjectRoot([path.resolve(input.path)], projects))
+      return "is a project's folder";
+    if (input.force === true || !(yield* fs.exists(input.path))) return null;
+    const project = projects.find(
+      (candidate) =>
+        pathKey(path.resolve(candidate.workspaceRoot)) === pathKey(path.resolve(input.cwd)),
+    );
+    const rules = resolveWorktreeCleanup(yield* settingsService.getSettings, project?.id ?? null);
+    return yield* localChangesReason(input.path, rules);
   });
 
   const reportOrphanWorktrees = Effect.fn("StorageCleanup.reportOrphanWorktrees")(function* (
@@ -2452,6 +2478,7 @@ const make = Effect.gen(function* () {
     latestReport: SubscriptionRef.get(reportRef),
     reports: SubscriptionRef.changes(reportRef),
     drain: worker.drain,
+    removalKeepReason,
   });
 });
 
