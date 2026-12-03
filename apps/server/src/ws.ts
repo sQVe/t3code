@@ -3531,6 +3531,36 @@ const layerWsRpc = (
         const workspaceEntries = yield* WorkspaceEntries.WorkspaceEntries;
         const workspaceFolders = yield* WorkspaceFolders.WorkspaceFolders;
         const taskFolders = yield* TaskFolders.TaskFolders;
+
+        // A task folder's own checks decide for its root and project folder.
+        const requireWorktreeRemovable = (input: {
+          readonly cwd: string;
+          readonly path: string;
+          readonly force?: boolean | undefined;
+        }) =>
+          Effect.gen(function* () {
+            const target = path.resolve(input.cwd, input.path);
+            const taskFolder = yield* taskFolders.find(target);
+            const isTaskFolderEntry =
+              taskFolder !== null &&
+              (target === taskFolder.root || target === taskFolder.projectPath);
+            if (isTaskFolderEntry) return;
+            const reason = yield* storageCleanup
+              .removalKeepReason({ cwd: input.cwd, path: input.path, force: input.force === true })
+              .pipe(
+                Effect.catch((cause) =>
+                  Effect.succeed(`could not be inspected (${String(cause.message ?? cause)})`),
+                ),
+              );
+            if (reason === null) return;
+            return yield* new GitCommandError({
+              operation: "StorageCleanup.removalKeepReason",
+              command: "git worktree remove",
+              cwd: input.cwd,
+              detail: `Kept the worktree because it ${reason}.`,
+            });
+          });
+
         const layoutCommandApprovalWrites =
           yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
         const workspaceFileSystem = yield* WorkspaceFileSystem.WorkspaceFileSystem;
@@ -5001,33 +5031,34 @@ const layerWsRpc = (
               Effect.tap(() => refreshStatusForCwd(input.cwd)),
             ),
           [WS_METHODS.vcsRemoveWorktree]: (input) =>
-            taskFolders
-              .removeWorktree({
-                cwd: input.cwd,
-                path: input.path,
-                force: input.force === true,
-                projectCommands,
-              })
-              .pipe(
-                Effect.mapError((cause) =>
-                  cause._tag === "TaskFolderError"
-                    ? new GitCommandError({
-                        operation: "TaskFolders.remove",
-                        command: "git worktree remove",
-                        cwd: input.cwd,
-                        detail: cause.detail,
-                      })
-                    : cause,
-                ),
-                // No project-root refresh here: the client awaits vcs.refreshStatus right after, and a
-                // second refresh would queue behind this one and reread an unchanged repository.
-                // Subscribers of the removed checkout learn it is no longer a repository.
-                Effect.tap(() =>
-                  vcsStatusBroadcaster
-                    .refreshLocalStatus(input.path)
-                    .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid),
-                ),
+            requireWorktreeRemovable(input).pipe(
+              Effect.andThen(
+                taskFolders.removeWorktree({
+                  cwd: input.cwd,
+                  path: input.path,
+                  force: input.force === true,
+                  projectCommands,
+                }),
               ),
+              Effect.mapError((cause) =>
+                cause._tag === "TaskFolderError"
+                  ? new GitCommandError({
+                      operation: "TaskFolders.remove",
+                      command: "git worktree remove",
+                      cwd: input.cwd,
+                      detail: cause.detail,
+                    })
+                  : cause,
+              ),
+              // No project-root refresh here: the client awaits vcs.refreshStatus right after, and a
+              // second refresh would queue behind this one and reread an unchanged repository.
+              // Subscribers of the removed checkout learn it is no longer a repository.
+              Effect.tap(() =>
+                vcsStatusBroadcaster
+                  .refreshLocalStatus(input.path)
+                  .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid),
+              ),
+            ),
           [WS_METHODS.vcsCreateRef]: (input) =>
             (input.switchRef
               ? captureBeforeCheckout("GitWorkflowService.createRef", input.cwd).pipe(
