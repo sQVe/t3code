@@ -898,7 +898,7 @@ describe("manual worktree removal", () => {
         const { service, repo, worktree, setProjectRoots } = yield* cleanupFixture();
         setProjectRoots([repo, worktree]);
         expect(yield* service.removalKeepReason({ cwd: repo, path: worktree, force: true })).toBe(
-          "is a project's folder",
+          "Is a project's folder.",
         );
       }),
     ),

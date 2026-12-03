@@ -327,7 +327,7 @@ export class StorageCleanup extends Context.Service<
     readonly latestReport: Effect.Effect<StorageCleanupReport | null>;
     readonly reports: Stream.Stream<StorageCleanupReport | null>;
     readonly drain: Effect.Effect<void>;
-    /** Why a manual removal must keep the worktree; forcing skips only the keep rule. */
+    /** Why a manual removal must keep the worktree, as a sentence; forcing skips only the keep rule. */
     readonly removalKeepReason: (input: {
       readonly cwd: string;
       readonly path: string;
@@ -582,14 +582,15 @@ const make = Effect.gen(function* () {
   }) {
     const projects = yield* projectStore.listShells();
     if (yield* containsProjectRoot([path.resolve(input.path)], projects))
-      return "is a project's folder";
+      return "Is a project's folder.";
     if (input.force === true || !(yield* fs.exists(input.path))) return null;
     const project = projects.find(
       (candidate) =>
         pathKey(path.resolve(candidate.workspaceRoot)) === pathKey(path.resolve(input.cwd)),
     );
     const rules = resolveWorktreeCleanup(yield* settingsService.getSettings, project?.id ?? null);
-    return yield* localChangesReason(input.path, rules);
+    const reason = yield* localChangesReason(input.path, rules);
+    return reason === null ? null : `${sentence(reason)}.`;
   });
 
   const reportOrphanWorktrees = Effect.fn("StorageCleanup.reportOrphanWorktrees")(function* (
