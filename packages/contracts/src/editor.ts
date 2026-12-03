@@ -220,9 +220,11 @@ const hasNoComma = Schema.makeFilter((label: string) => !label.includes(","), {
   expected: "a label without commas",
 });
 
+export const CommandTemplate = TrimmedNonEmptyString.check(isCommandTemplate);
+
 export const CustomEditor = Schema.Struct({
   label: TrimmedNonEmptyString.check(hasNoComma),
-  command: TrimmedNonEmptyString.check(isCommandTemplate),
+  command: CommandTemplate,
 });
 export type CustomEditor = typeof CustomEditor.Type;
 

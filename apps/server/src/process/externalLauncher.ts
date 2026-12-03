@@ -10,7 +10,6 @@ import {
   ExternalLauncherUnknownEditorError,
   ExternalLauncherUnsupportedEditorError,
   ExternalLauncherUnsupportedTargetError,
-  type CustomEditor,
   type EditorId,
   type FileManagerRevealKind,
   type LaunchEditorInput,
@@ -526,9 +525,10 @@ export class ExternalLauncher extends Context.Service<
     readonly resolveFileManagerRevealKind: () => Effect.Effect<FileManagerRevealKind | undefined>;
     readonly launchBrowser: (target: string) => Effect.Effect<void, ExternalLauncherError>;
     readonly launchEditor: (input: LaunchEditorInput) => Effect.Effect<void, ExternalLauncherError>;
-    readonly launchCustomEditor: (
+    /** Launches a validated command template in place of the editor's own launch. */
+    readonly launchCommandTemplate: (
       input: LaunchEditorInput,
-      editor: CustomEditor,
+      template: string,
     ) => Effect.Effect<void, ExternalLauncherError>;
   }
 >()("t3/process/externalLauncher") {}
@@ -864,10 +864,10 @@ function customEditorTargetPosition(target: string, position: LaunchEditorInput[
   });
 }
 
-const resolveCustomEditorLaunch = Effect.fn("externalLauncher.resolveCustomEditorLaunch")(
+const resolveCommandTemplateLaunch = Effect.fn("externalLauncher.resolveCommandTemplateLaunch")(
   function* (
     input: LaunchEditorInput,
-    editor: CustomEditor,
+    template: string,
   ): Effect.fn.Return<EditorLaunch, ExternalLauncherError, FileSystem.FileSystem | Path.Path> {
     const path = yield* Path.Path;
     const home = yield* HostProcess.HomeDirectory;
@@ -879,11 +879,11 @@ const resolveCustomEditorLaunch = Effect.fn("externalLauncher.resolveCustomEdito
     );
     const dir = isDirectory ? target.path : path.dirname(target.path);
 
-    const [command, ...args] = expandCustomEditorCommand(editor.command, { ...target, dir });
+    const [command, ...args] = expandCustomEditorCommand(template, { ...target, dir });
     if (command === undefined) {
       return yield* new ExternalLauncherCommandNotFoundError({
         editor: input.editor,
-        command: editor.command,
+        command: template,
       });
     }
 
@@ -1085,10 +1085,10 @@ export const make = Effect.gen(function* () {
       },
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     ),
-    launchCustomEditor: Effect.fnUntraced(
-      function* (input, editor) {
+    launchCommandTemplate: Effect.fnUntraced(
+      function* (input, template) {
         return yield* provideCommandResolutionServices(
-          resolveCustomEditorLaunch(input, editor).pipe(Effect.flatMap(launchEditorProcess)),
+          resolveCommandTemplateLaunch(input, template).pipe(Effect.flatMap(launchEditorProcess)),
         );
       },
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
