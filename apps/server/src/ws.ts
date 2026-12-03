@@ -2000,7 +2000,7 @@ export const layerWsRpc = (
           .removalKeepReason({ cwd: input.cwd, path: input.path, force: input.force === true })
           .pipe(
             Effect.catch((cause) =>
-              Effect.succeed(`could not be inspected (${String(cause.message ?? cause)})`),
+              Effect.succeed(`Could not be inspected (${String(cause.message ?? cause)}).`),
             ),
             Effect.flatMap((reason) =>
               reason === null
@@ -2009,8 +2009,9 @@ export const layerWsRpc = (
                     new GitCommandError({
                       operation: "StorageCleanup.removalKeepReason",
                       command: "git worktree remove",
-                      cwd: input.cwd,
-                      detail: `Kept the worktree because it ${reason}.`,
+                      cwd: input.path,
+                      reason: "worktree_kept",
+                      detail: reason,
                     }),
                   ),
             ),

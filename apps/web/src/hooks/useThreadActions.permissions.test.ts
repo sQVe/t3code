@@ -2,6 +2,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthSourceControlWriteScope,
   EnvironmentId,
+  GitCommandError,
   ProjectId,
   ThreadId,
   type ScopedThreadRef,
@@ -50,6 +51,8 @@ const state = vi.hoisted(() => ({
   localEffects: [] as string[],
   confirm: vi.fn<(message: string) => Promise<boolean>>(),
   toasts: [] as string[],
+  toastDetails: [] as { type?: string; title?: string; description?: string }[],
+  removeWorktreeError: undefined as unknown,
   afterRequest: undefined as ((action: string) => void) | undefined,
   sessionLookupFails: false,
 }));
@@ -84,6 +87,9 @@ vi.mock("../state/use-atom-command", () => ({
         return AsyncResult.failure(Cause.fail(new Error("Server denied the request")));
       }
       state.afterRequest?.(action);
+      if (action === "removeWorktree" && state.removeWorktreeError !== undefined) {
+        return AsyncResult.failure(Cause.fail(state.removeWorktreeError));
+      }
       return AsyncResult.success(undefined);
     },
 }));
@@ -187,8 +193,9 @@ vi.mock("../threadRoutes", () => ({
 vi.mock("../components/ui/toast", () => ({
   stackedThreadToast: (toast: unknown) => toast,
   toastManager: {
-    add: (toast: { title?: string }) => {
+    add: (toast: { type?: string; title?: string; description?: string }) => {
       if (toast.title) state.toasts.push(toast.title);
+      state.toastDetails.push(toast);
     },
   },
 }));
@@ -286,6 +293,8 @@ beforeEach(() => {
   state.localEffects = [];
   state.confirm.mockReset().mockResolvedValue(true);
   state.toasts = [];
+  state.toastDetails = [];
+  state.removeWorktreeError = undefined;
   state.afterRequest = undefined;
   state.sessionLookupFails = false;
   useRightPanelStore.setState(useRightPanelStore.getInitialState(), true);
@@ -462,6 +471,31 @@ describe("thread action permissions", () => {
       path: "/worktrees/thread",
       force: false,
     });
+  });
+
+  it("says the worktree was kept when the server keeps its local changes", async () => {
+    state.scopes
+      .get(secondary)!
+      .add(AuthOrchestrationOperateScope)
+      .add(AuthSourceControlWriteScope);
+    state.threads[0]!.worktreePath = "/worktrees/thread";
+    state.removeWorktreeError = new GitCommandError({
+      operation: "StorageCleanup.removalKeepReason",
+      command: "git worktree remove",
+      cwd: "/worktrees/thread",
+      reason: "worktree_kept",
+      detail: "Has uncommitted changes (1 file).",
+    });
+
+    expect((await useThreadActions().deleteThread(target))._tag).toBe("Success");
+    expect(state.confirm.mock.calls[0]?.[0]).toContain("Worktrees with local changes are kept.");
+    expect(state.toastDetails).toEqual([
+      {
+        type: "warning",
+        title: "Kept thread",
+        description: "Has uncommitted changes (1 file).",
+      },
+    ]);
   });
 
   it("clears the drafts of the side chats deleted with it", async () => {

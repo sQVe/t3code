@@ -13,6 +13,7 @@ import {
   AuthSourceControlWriteScope,
   EnvironmentAuthorizationError,
   EnvironmentId,
+  GitCommandError,
   type ScopedThreadRef,
   ThreadId,
   sessionGrantsScope,
@@ -121,6 +122,12 @@ export class ThreadSnoozeBlockedError extends Schema.TaggedError<ThreadSnoozeBlo
       msg("This thread is waiting on you. Respond to the pending request before snoozing it."),
     );
   }
+}
+
+const isGitCommandError = Schema.is(GitCommandError);
+
+function isWorktreeKept(error: unknown): error is GitCommandError {
+  return isGitCommandError(error) && error.reason === "worktree_kept";
 }
 
 function topOfPinnedRunOrderKey(): string | undefined {
@@ -599,6 +606,7 @@ export function useThreadActions() {
             displayWorktreePath ?? orphanedWorktreePath,
             "",
             m(msg("Delete the worktree too?")),
+            m(msg("Worktrees with local changes are kept.")),
           ].join("\n"),
           { variant: "destructive" },
         ),
@@ -716,6 +724,16 @@ export function useThreadActions() {
     if (cleanupFailure) {
       const removalFailed = removeResult._tag === "Failure";
       const error = squashAtomCommandFailure(cleanupFailure);
+      if (isWorktreeKept(error)) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: m(msg("Kept {path}", { path: displayWorktreePath ?? orphanedWorktreePath })),
+            description: error.detail,
+          }),
+        );
+        return deleteResult;
+      }
       const message = thrownErrorMessage(error, m) ?? m(msg("An error occurred."));
       console.error("Worktree cleanup failed after thread deletion", {
         threadId: threadRef.threadId,
