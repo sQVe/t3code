@@ -218,20 +218,20 @@ it.effect.skipIf(windowsHost)("opens a custom editor with its command template f
     const project = yield* fs.makeTempDirectoryScoped({ prefix: "t3-custom-project-" });
     const file = path.join(project, "main file.ts");
     yield* fs.writeFileString(file, "");
-    const editor = {
-      label: "Neovim",
-      command: "kitty --directory {dir} nvim +{line} {path}",
-    };
+    const command = "kitty --directory {dir} nvim +{line} {path}";
     const spawned: ChildProcess.StandardCommand[] = [];
 
     yield* Effect.gen(function* () {
       const launcher = yield* ExternalLauncher.ExternalLauncher;
-      yield* launcher.launchCustomEditor({ editor: "custom:Neovim", cwd: `${file}:12` }, editor);
-      yield* launcher.launchCustomEditor(
-        { editor: "custom:Neovim", cwd: file, position: { line: 3, column: 2 } },
-        editor,
+      yield* launcher.launchCommandTemplate(
+        { editor: "custom:Neovim", cwd: `${file}:12` },
+        command,
       );
-      yield* launcher.launchCustomEditor({ editor: "custom:Neovim", cwd: project }, editor);
+      yield* launcher.launchCommandTemplate(
+        { editor: "custom:Neovim", cwd: file, position: { line: 3, column: 2 } },
+        command,
+      );
+      yield* launcher.launchCommandTemplate({ editor: "custom:Neovim", cwd: project }, command);
     }).pipe(
       Effect.provide(
         layerTest({
@@ -253,14 +253,49 @@ it.effect.skipIf(windowsHost)("opens a custom editor with its command template f
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect.skipIf(windowsHost)("reveals a file through a file manager command template", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-file-manager-" });
+    yield* fs.writeFileString(path.join(bin, "kitty"), "#!/bin/sh\n");
+    yield* fs.chmod(path.join(bin, "kitty"), 0o755);
+    const project = yield* fs.makeTempDirectoryScoped({ prefix: "t3-file-manager-project-" });
+    const file = path.join(project, "notes.md");
+    yield* fs.writeFileString(file, "");
+    const spawned: ChildProcess.StandardCommand[] = [];
+
+    yield* Effect.gen(function* () {
+      const launcher = yield* ExternalLauncher.ExternalLauncher;
+      yield* launcher.launchCommandTemplate(
+        { editor: "file-manager", cwd: file, reveal: true },
+        "kitty yazi {path}",
+      );
+    }).pipe(
+      Effect.provide(
+        layerTest({
+          platform: "linux",
+          env: { PATH: bin },
+          onSpawn: (command) => spawned.push(command),
+        }),
+      ),
+    );
+
+    assert.deepEqual(
+      spawned.map((command) => [command.command, ...command.args]),
+      [["kitty", "yazi", file]],
+    );
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect.skipIf(windowsHost)("reports a custom editor whose command is not installed", () =>
   Effect.gen(function* () {
     const result = yield* Effect.gen(function* () {
       const launcher = yield* ExternalLauncher.ExternalLauncher;
       return yield* launcher
-        .launchCustomEditor(
+        .launchCommandTemplate(
           { editor: "custom:Missing", cwd: "/workspace" },
-          { label: "Missing", command: "t3-missing-editor {path}" },
+          "t3-missing-editor {path}",
         )
         .pipe(Effect.flip);
     }).pipe(Effect.provide(layerTest({ platform: "linux", env: { PATH: "/nonexistent" } })));
