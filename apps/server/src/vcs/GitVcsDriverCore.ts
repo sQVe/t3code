@@ -9532,10 +9532,7 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
     const alreadyGone =
       isMissingWorktreeStderr(result.stderr) &&
       !(yield* fileSystem.exists(target).pipe(Effect.orElseSucceed(() => false)));
-    if (alreadyGone) {
-      yield* pruneWorktrees({ cwd: input.cwd });
-      return;
-    }
+    if (alreadyGone) return;
     yield* Effect.logWarning(
       `GitVcsDriver.removeWorktree: git worktree remove exited with code ${result.exitCode} for ${input.path} (stderr length ${result.stderr.length}).`,
     );
@@ -9555,6 +9552,20 @@ export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* 
   const pruneWorktrees: GitVcsDriver.GitVcsDriver["Service"]["pruneWorktrees"] = Effect.fn(
     "pruneWorktrees",
   )(function* (input) {
+    if (input.path !== undefined) {
+      // A repo-wide prune also drops other checkouts that are only briefly missing.
+      if (yield* fileSystem.exists(input.path).pipe(Effect.orElseSucceed(() => true))) return;
+      yield* executeGit(
+        "GitVcsDriver.pruneWorktrees",
+        input.cwd,
+        ["worktree", "remove", input.path],
+        {
+          timeoutMs: 15_000,
+          allowNonZeroExit: true,
+        },
+      );
+      return;
+    }
     yield* executeGit("GitVcsDriver.pruneWorktrees", input.cwd, ["worktree", "prune"], {
       timeoutMs: 15_000,
       fallbackErrorDetail: "git worktree prune failed",
