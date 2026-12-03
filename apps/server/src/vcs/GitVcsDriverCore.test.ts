@@ -45,6 +45,8 @@ import {
 } from "@t3tools/contracts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 import * as ServerConfig from "../config.ts";
+import * as ProcessRunner from "../processRunner.ts";
+import { git as containerGit, makeContainer } from "../project/bareContainer.testkit.ts";
 import {
   isNonRepositoryGitStderr,
   makeGitVcsDriverCore,
@@ -8377,6 +8379,29 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         // A submodule that did clone must not be left as a bare gitdir that reads as modified.
         assert.equal(yield* git(worktreePath, ["status", "--porcelain"]), "");
       }).pipe(withGitFileProtocol),
+    );
+
+    it.effect("puts a bare container's new worktrees next to its checkouts", () =>
+      Effect.gen(function* () {
+        const fileSystem = yield* FileSystem.FileSystem;
+        const pathService = yield* Path.Path;
+        const { container } = yield* makeContainer();
+        yield* containerGit(container, "worktree", "add", "main", "main");
+        const cwd = pathService.join(container, "main");
+        const worktreesDirectory = yield* makeTmpDir("custom-worktrees-");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const create = (newRefName: string) =>
+          driver.createWorktree(
+            { cwd, path: null, refName: "main", newRefName },
+            { worktreesDirectory },
+          );
+
+        const created = yield* create("t3/ab12cd34");
+        assert.equal(created.worktree.path, pathService.join(container, "t3-ab12cd34"));
+        yield* fileSystem.makeDirectory(pathService.join(container, "fix-inbox"));
+        const taken = yield* create("fix/inbox");
+        assert.equal(taken.worktree.path, pathService.join(container, "fix-inbox-2"));
+      }).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
     );
 
     it.effect("creates worktrees under the configured worktrees directory", () =>
