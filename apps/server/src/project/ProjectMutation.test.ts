@@ -4,8 +4,8 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 
-import { ProjectNotEmptyError } from "./ProjectService.ts";
-import { mutateProjectWithClone } from "./ProjectMutation.ts";
+import { ProjectConflictError, ProjectNotEmptyError } from "./ProjectService.ts";
+import { mutateProjectWithClone, projectMutationFailureMessage } from "./ProjectMutation.ts";
 
 const projectId = ProjectId.make("project-1");
 const deletedProject: Project = {
@@ -75,4 +75,18 @@ describe("mutateProjectWithClone", () => {
       expect(discarded).toEqual([projectId]);
     }),
   );
+});
+
+describe("projectMutationFailureMessage", () => {
+  it("names the folder another project already owns", () => {
+    const conflict = new ProjectConflictError({
+      projectId,
+      workspaceRoot: "/work/platform/main",
+      conflictingProjectId: ProjectId.make("project-2"),
+    });
+
+    expect(projectMutationFailureMessage(conflict)).toBe(
+      "This folder is already a project: /work/platform/main",
+    );
+  });
 });
