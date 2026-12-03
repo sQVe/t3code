@@ -33,10 +33,12 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as WorkspacePaths from "../workspace/WorkspacePaths.ts";
 import * as ProjectEnrichmentService from "./ProjectEnrichmentService.ts";
 import * as ProjectFaviconResolver from "./ProjectFaviconResolver.ts";
+import { git, makeContainer } from "./bareContainer.testkit.ts";
 import * as ProjectService from "./ProjectService.ts";
 import * as RepositoryIdentityResolver from "./RepositoryIdentityResolver.ts";
 
@@ -635,6 +637,40 @@ it.layer(layerTest)("ProjectService", (it) => {
         defaultModelSelection: modelSelection,
       });
     }),
+  );
+
+  it.effect("adds a bare container as its default checkout, creating and locking it", () =>
+    Effect.gen(function* () {
+      const service = yield* ProjectService.ProjectService;
+      const path = yield* Path.Path;
+      const { container, bareDir } = yield* makeContainer(["main", "feature"]);
+      yield* git(container, "worktree", "add", "feature", "feature");
+      const checkout = path.join(container, "main");
+
+      const created = yield* service.create({
+        commandId: CommandId.make("command:bare:create"),
+        projectId: ProjectId.make("project:bare"),
+        title: "feature",
+        workspaceRoot: path.join(container, "feature"),
+      });
+
+      assert.equal(created.workspaceRoot, checkout);
+      assert.equal(created.title, "platform");
+      assert.equal(yield* git(checkout, "branch", "--show-current"), "main");
+      assert.include(yield* git(container, "worktree", "list", "--porcelain"), "locked");
+      for (const [index, workspaceRoot] of [container, bareDir].entries()) {
+        const again = yield* service
+          .create({
+            commandId: CommandId.make(`command:bare:again:${index}`),
+            projectId: ProjectId.make(`project:bare:again:${index}`),
+            title: "platform",
+            workspaceRoot,
+          })
+          .pipe(Effect.flip);
+        assert.equal(again._tag, "ProjectConflictError");
+      }
+      assert.equal(Option.getOrThrow(yield* service.getByWorkspaceRoot(container)).id, created.id);
+    }).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer)))),
   );
 
   it.effect("rejects a workspace another active project holds", () =>
