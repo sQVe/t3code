@@ -21,6 +21,7 @@ import {
 } from "@t3tools/contracts/auth";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type { ScopedThreadRef } from "@t3tools/contracts/environment";
+import { GitCommandError } from "@t3tools/contracts/git";
 import { resolveWorktreeCleanup } from "@t3tools/shared/projectSettings";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
@@ -150,6 +151,12 @@ export class ThreadSnoozeBlockedError extends Schema.TaggedError<ThreadSnoozeBlo
       msg("This thread is waiting on you. Respond to the pending request before snoozing it."),
     ];
   }
+}
+
+const isGitCommandError = Schema.is(GitCommandError);
+
+function isWorktreeKept(error: unknown): error is GitCommandError {
+  return isGitCommandError(error) && error.reason === "worktree_kept";
 }
 
 function topOfPinnedRunOrderKey(): string | undefined {
@@ -755,6 +762,7 @@ export function useThreadActions() {
             displayWorktreePath ?? orphanedWorktreePath,
             "",
             m(msg("Delete the worktree too?")),
+            m(msg("Worktrees with local changes are kept.")),
           ].join("\n"),
           { variant: "destructive" },
         ),
@@ -896,6 +904,16 @@ export function useThreadActions() {
     if (cleanupFailure) {
       const removalFailed = removeResult._tag === "Failure";
       const error = squashAtomCommandFailure(cleanupFailure);
+      if (isWorktreeKept(error)) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: m(msg`Kept ${{ path: displayWorktreePath ?? orphanedWorktreePath }}`),
+            description: error.detail,
+          }),
+        );
+        return deleteResult;
+      }
       const message =
         gitCommandErrorDetail(error) ??
         thrownErrorMessage(error, m) ??
