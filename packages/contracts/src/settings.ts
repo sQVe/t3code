@@ -37,7 +37,7 @@ import {
   ThreadEnvMode,
   WorktreeSubmodules,
 } from "./environment.ts";
-import { CustomEditor } from "./editor.ts";
+import { CommandTemplate, CustomEditor } from "./editor.ts";
 import { KeybindingShortcut } from "./keybindings.ts";
 import {
   CustomModelSetting,
@@ -1512,6 +1512,8 @@ export const ServerSettings = Schema.Struct({
   customEditors: ForwardCompatibleArray(CustomEditor).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
+  /** Replaces the system file manager for "File Manager" and reveal; edit in settings.json. */
+  fileManagerCommand: ForwardCompatibleOptional(CommandTemplate),
   projectScriptOverrides: Schema.Record(ProjectId, Schema.NullOr(Schema.Array(ProjectScript))).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
