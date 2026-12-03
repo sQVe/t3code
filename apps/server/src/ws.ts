@@ -66,7 +66,6 @@ import {
   type EditorId,
   type ExecutionEnvironmentCapabilities,
   type FileManagerRevealKind,
-  customEditorId,
   isCustomEditorId,
   type LaunchEditorInput,
   withCustomEditors,
@@ -163,6 +162,7 @@ import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
+import { configuredEditorCommand } from "./process/customEditorCommand.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
@@ -3470,19 +3470,21 @@ const layerWsRpc = (
         const storageCleanup = yield* StorageCleanup.StorageCleanup;
         const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
         const serverSettings = yield* ServerSettings.ServerSettingsService;
-        const launchCustomEditor = (input: LaunchEditorInput) =>
+        const launchEditor = (input: LaunchEditorInput) =>
           serverSettings.getSettings.pipe(
-            Effect.map((settings) =>
-              settings.customEditors.find((editor) => customEditorId(editor) === input.editor),
-            ),
+            Effect.map((settings) => configuredEditorCommand(input.editor, settings)),
             Effect.orElseSucceed(() => undefined),
-            Effect.flatMap((editor) =>
-              editor === undefined
-                ? Effect.fail(
-                    new ExternalLauncher.ExternalLauncherUnknownEditorError({ editor: input.editor }),
-                  )
-                : externalLauncher.launchCustomEditor(input, editor),
-            ),
+            Effect.flatMap((template) => {
+              if (template !== undefined) {
+                return externalLauncher.launchCommandTemplate(input, template);
+              }
+              if (isCustomEditorId(input.editor)) {
+                return Effect.fail(
+                  new ExternalLauncher.ExternalLauncherUnknownEditorError({ editor: input.editor }),
+                );
+              }
+              return externalLauncher.launchEditor(input);
+            }),
           );
         const peerLinks = yield* PeerLinks.PeerLinks;
         const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
@@ -4756,10 +4758,7 @@ const layerWsRpc = (
                   }),
               ),
             ),
-          [WS_METHODS.shellOpenInEditor]: (input) =>
-            isCustomEditorId(input.editor)
-              ? launchCustomEditor(input)
-              : externalLauncher.launchEditor(input),
+          [WS_METHODS.shellOpenInEditor]: launchEditor,
           [WS_METHODS.filesystemGetMetadata]: (input) => workspaceFileSystem.getMetadata(input),
           [WS_METHODS.filesystemBrowse]: (input) =>
             workspaceEntries.browse(input).pipe(

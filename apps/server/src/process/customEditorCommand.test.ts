@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { expandCustomEditorCommand } from "./customEditorCommand.ts";
+import { configuredEditorCommand, expandCustomEditorCommand } from "./customEditorCommand.ts";
 
 const fileTarget = {
   path: "/work/my project/src/main.ts",
@@ -42,5 +42,31 @@ describe("expandCustomEditorCommand", () => {
     expect(
       expandCustomEditorCommand("nvim {path}", { ...fileTarget, path: "/work/{line}.ts" }),
     ).toEqual(["nvim", "/work/{line}.ts"]);
+  });
+});
+
+describe("configuredEditorCommand", () => {
+  const settings = {
+    customEditors: [{ label: "Neovim", command: "kitty nvim {path}" }],
+    fileManagerCommand: "kitty yazi {path}",
+  };
+
+  it("returns the command of a configured custom editor", () => {
+    expect(configuredEditorCommand("custom:Neovim", settings)).toBe("kitty nvim {path}");
+  });
+
+  it("returns nothing for a custom editor that is no longer configured", () => {
+    expect(configuredEditorCommand("custom:Helix", settings)).toBeUndefined();
+  });
+
+  it("replaces the file manager only when a command is configured", () => {
+    expect(configuredEditorCommand("file-manager", settings)).toBe("kitty yazi {path}");
+    expect(
+      configuredEditorCommand("file-manager", { customEditors: [], fileManagerCommand: undefined }),
+    ).toBeUndefined();
+  });
+
+  it("keeps built-in editors on their own launch", () => {
+    expect(configuredEditorCommand("vscode", settings)).toBeUndefined();
   });
 });
