@@ -1,10 +1,28 @@
 import { type ProjectMutation } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 
 import { type ProjectCloneTracker } from "./ProjectCloneTracker.ts";
-import { type ProjectService } from "./ProjectService.ts";
+import {
+  ProjectConflictError,
+  ProjectInvalidError,
+  ProjectNotEmptyError,
+  type ProjectService,
+} from "./ProjectService.ts";
 
 type ProjectMutations = Pick<ProjectService["Service"], "create" | "delete" | "update">;
+
+const isProjectConflictError = Schema.is(ProjectConflictError);
+const isProjectNotEmptyError = Schema.is(ProjectNotEmptyError);
+const isProjectInvalidError = Schema.is(ProjectInvalidError);
+
+export function projectMutationFailureMessage(cause: unknown): string {
+  if (isProjectConflictError(cause)) {
+    return `This folder is already a project: ${cause.workspaceRoot}`;
+  }
+  if (isProjectNotEmptyError(cause) || isProjectInvalidError(cause)) return cause.message;
+  return "Failed to mutate project.";
+}
 
 export const projectMutationOperation = Effect.fn("projectMutationOperation")(function* (
   projects: ProjectMutations,
