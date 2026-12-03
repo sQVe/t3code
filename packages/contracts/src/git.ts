@@ -384,6 +384,7 @@ export const GitCommandFailureReason = Schema.Literals([
   "ref_not_found",
   "remote_unreachable",
   "tag_would_be_clobbered",
+  "worktree_kept",
 ]);
 export type GitCommandFailureReason = typeof GitCommandFailureReason.Type;
 
