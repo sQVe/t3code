@@ -1,5 +1,5 @@
-import type { EditorId } from "@t3tools/contracts";
-import { FolderClosedIcon } from "lucide-react";
+import { type EditorId, isCustomEditorId } from "@t3tools/contracts";
+import { FolderClosedIcon, SquareTerminalIcon } from "lucide-react";
 
 import { isMacPlatform, isWindowsPlatform } from "~/lib/utils";
 import {
@@ -38,7 +38,7 @@ export interface EditorIconOption {
 }
 
 /** Editor logos in picker order. */
-export function editorIconOptions(platform: string): ReadonlyArray<EditorIconOption> {
+function editorIconOptions(platform: string): ReadonlyArray<EditorIconOption> {
   return [
     {
       Icon: CursorIcon,
@@ -154,5 +154,23 @@ export function editorIconOptions(platform: string): ReadonlyArray<EditorIconOpt
       value: "file-manager",
       kind: isMacPlatform(platform) || isWindowsPlatform(platform) ? "brand" : "generic",
     },
+  ];
+}
+
+/** Logos of the available editors in picker order, with custom editors before the file manager. */
+export function availableEditorIconOptions(
+  platform: string,
+  availableEditors: ReadonlyArray<EditorId>,
+): ReadonlyArray<EditorIconOption> {
+  const available = new Set(availableEditors);
+  const builtIn = editorIconOptions(platform).filter((option) => available.has(option.value));
+  const custom = availableEditors
+    .filter(isCustomEditorId)
+    .map((value): EditorIconOption => ({ Icon: SquareTerminalIcon, value, kind: "generic" }));
+
+  return [
+    ...builtIn.filter((option) => option.value !== "file-manager"),
+    ...custom,
+    ...builtIn.filter((option) => option.value === "file-manager"),
   ];
 }

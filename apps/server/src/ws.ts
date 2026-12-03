@@ -66,6 +66,10 @@ import {
   type EditorId,
   type ExecutionEnvironmentCapabilities,
   type FileManagerRevealKind,
+  customEditorId,
+  isCustomEditorId,
+  type LaunchEditorInput,
+  withCustomEditors,
   type OrchestrationV2Command,
   type GitActionProgressEvent,
   type GitManagerServiceError,
@@ -404,7 +408,7 @@ const resolveEditorConfig = Effect.fn("ws.resolveEditorConfig")(function* <E, R>
   };
 });
 
-const withLateConfigDiscovery = <E, R>(
+export const withLateConfigDiscovery = <E, R>(
   config: ClientServerConfig,
   liveUpdates: Stream.Stream<ServerConfigStreamEvent, E, R>,
   launcher: EditorDiscovery,
@@ -438,6 +442,7 @@ const withLateConfigDiscovery = <E, R>(
     ),
   );
   const lateEditorConfig = Stream.fromEffect(launcher.resolveAvailableEditors()).pipe(
+    Stream.map((editors) => withCustomEditors(editors, config.settings.customEditors)),
     Stream.filter(
       (editors) =>
         editors.join() !== config.availableEditors.join() ||
@@ -496,12 +501,19 @@ const withLateConfigDiscovery = <E, R>(
               shellRevealInFileManagerKind: _revealKind,
               ...rest
             } = current;
-            const next = { ...rest, ...event.editorConfig };
+            const editorConfig = {
+              ...event.editorConfig,
+              availableEditors: withCustomEditors(
+                event.editorConfig.availableEditors,
+                current.settings.customEditors,
+              ),
+            };
+            const next = { ...rest, ...editorConfig };
             return [
               next,
               [
                 discoveryDeltas
-                  ? { version: 1, type: "discoveryUpdated", payload: event.editorConfig }
+                  ? { version: 1, type: "discoveryUpdated", payload: editorConfig }
                   : { version: 1, type: "snapshot", config: next },
               ],
             ];
@@ -549,10 +561,17 @@ const withLateConfigDiscovery = <E, R>(
             return [{ ...current, providers: event.payload.providers }, [event]];
           case "settingsUpdatedWithLabel": {
             const updated = { ...current, settings: event.event.payload.settings };
-            if (event.label === current.environment.label) return [updated, [event.event]];
-            // Clients read the environment's label from snapshots, so a rename resends one.
+            const availableEditors = withCustomEditors(
+              current.availableEditors,
+              updated.settings.customEditors,
+            );
+            const labelChanged = event.label !== current.environment.label;
+            const editorsChanged = availableEditors.join() !== current.availableEditors.join();
+            if (!labelChanged && !editorsChanged) return [updated, [event.event]];
+            // Clients read the environment's label and editors from snapshots, so a change resends one.
             const next = {
               ...updated,
+              availableEditors,
               environment: { ...current.environment, label: event.label },
             };
             return [next, [{ version: 1, type: "snapshot", config: next }]];
@@ -2374,6 +2393,7 @@ export const layerServerConfigWsRpc = (options: {
           issues: keybindingsConfig.issues,
           providers,
           ...discovery,
+          availableEditors: withCustomEditors(discovery.availableEditors, settings.customEditors),
           observability: {
             logsDirectoryPath: config.logsDir,
             localTracingEnabled: true,
@@ -2777,9 +2797,19 @@ export const layerServerConfigWsRpc = (options: {
 
               const editors = editorResult.pollUnsafe();
               const remoteResult = remoteTargets.pollUnsafe();
+              const discoveredEditors =
+                editors?._tag === "Success"
+                  ? {
+                      ...editors.value,
+                      availableEditors: withCustomEditors(
+                        editors.value.availableEditors,
+                        serverConfig.settings.customEditors,
+                      ),
+                    }
+                  : {};
               const initialConfig = {
                 ...serverConfig,
-                ...(editors?._tag === "Success" ? editors.value : {}),
+                ...discoveredEditors,
                 ...(remoteResult?._tag === "Success"
                   ? { remoteOpenTargets: remoteResult.value }
                   : {}),
@@ -3440,6 +3470,20 @@ const layerWsRpc = (
         const storageCleanup = yield* StorageCleanup.StorageCleanup;
         const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
         const serverSettings = yield* ServerSettings.ServerSettingsService;
+        const launchCustomEditor = (input: LaunchEditorInput) =>
+          serverSettings.getSettings.pipe(
+            Effect.map((settings) =>
+              settings.customEditors.find((editor) => customEditorId(editor) === input.editor),
+            ),
+            Effect.orElseSucceed(() => undefined),
+            Effect.flatMap((editor) =>
+              editor === undefined
+                ? Effect.fail(
+                    new ExternalLauncher.ExternalLauncherUnknownEditorError({ editor: input.editor }),
+                  )
+                : externalLauncher.launchCustomEditor(input, editor),
+            ),
+          );
         const peerLinks = yield* PeerLinks.PeerLinks;
         const peerLinkRequests = yield* PeerLinkRequests.PeerLinkRequests;
         const peerThreadRelay = yield* PeerThreadRelay.PeerThreadRelay;
@@ -4712,7 +4756,10 @@ const layerWsRpc = (
                   }),
               ),
             ),
-          [WS_METHODS.shellOpenInEditor]: (input) => externalLauncher.launchEditor(input),
+          [WS_METHODS.shellOpenInEditor]: (input) =>
+            isCustomEditorId(input.editor)
+              ? launchCustomEditor(input)
+              : externalLauncher.launchEditor(input),
           [WS_METHODS.filesystemGetMetadata]: (input) => workspaceFileSystem.getMetadata(input),
           [WS_METHODS.filesystemBrowse]: (input) =>
             workspaceEntries.browse(input).pipe(
