@@ -45,10 +45,12 @@ provides=("t3code=$pkgver")
 conflicts=('t3code' 't3code-bin' 't3code-nightly-bin')
 options=('!debug' '!strip')
 
-_appimage="t3code-${pkgver}-x86_64.AppImage"
+_release_appimage="t3code-${pkgver}-x86_64.AppImage"
+# A rebuild keeps pkgver and replaces the release file, so pkgrel keeps makepkg from reusing a cached download.
+_appimage="t3code-${pkgver}-${pkgrel}-x86_64.AppImage"
 source=("${pkgname}-${pkgver}-LICENSE::https://raw.githubusercontent.com/pingdotgg/t3code/v${pkgver}/LICENSE")
 sha256sums=('SKIP')
-source_x86_64=("$_appimage::https://github.com/sQVe/t3code/releases/download/v${pkgver}-fork/$_appimage")
+source_x86_64=("$_appimage::https://github.com/sQVe/t3code/releases/download/v${pkgver}-fork/$_release_appimage")
 sha256sums_x86_64=('b3480254e0bb076babfeca92e0929093c3c4139da3720b298734b54a2a90f1a2')
 
 prepare() {
