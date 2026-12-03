@@ -43,6 +43,11 @@ describe("CustomEditor", () => {
     expect(isCustomEditor({ label: "Neovim", command: `nvim "{path}` })).toBe(false);
   });
 
+  it("rejects a placeholder in the program word", () => {
+    expect(isCustomEditor({ label: "Path", command: "{path} --help" })).toBe(false);
+    expect(isCustomEditor({ label: "Line", command: "{line} nvim {path}" })).toBe(false);
+  });
+
   it("rejects a label with a comma", () => {
     expect(isCustomEditor({ label: "Neovim, kitty", command: "nvim {path}" })).toBe(false);
   });

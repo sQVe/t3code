@@ -1,5 +1,7 @@
+import { CustomEditorId } from "@t3tools/contracts/editor";
 import type { OrchestrationV2Command } from "@t3tools/contracts/orchestrationV2";
 import { WS_METHODS } from "@t3tools/contracts/rpc";
+import * as Schema from "effect/Schema";
 
 export interface FeatureUsage {
   readonly feature: string;
@@ -10,6 +12,14 @@ type Payload = Readonly<Record<string, unknown>>;
 
 const literal = (payload: Payload, key: string) =>
   typeof payload[key] === "string" ? (payload[key] as string) : undefined;
+
+const isCustomEditorId = Schema.is(CustomEditorId);
+
+// Custom editor labels come from settings and may name private projects.
+const editorVariant = (payload: Payload) => {
+  const editor = literal(payload, "editor");
+  return editor !== undefined && isCustomEditorId(editor) ? "custom" : editor;
+};
 
 const use = (feature: string, variant?: string): FeatureUsage =>
   variant === undefined ? { feature } : { feature, variant };
@@ -58,7 +68,7 @@ const METHOD_FEATURES: Readonly<Record<string, (payload: Payload) => FeatureUsag
   [WS_METHODS.terminalOpen]: () => ({ feature: "terminal.open" }),
   [WS_METHODS.previewOpen]: () => ({ feature: "preview.open" }),
   [WS_METHODS.deviceOpen]: () => ({ feature: "device.open" }),
-  [WS_METHODS.shellOpenInEditor]: (payload) => use("editor.open", literal(payload, "editor")),
+  [WS_METHODS.shellOpenInEditor]: (payload) => use("editor.open", editorVariant(payload)),
   [WS_METHODS.vcsCreateWorktree]: () => ({ feature: "worktree.create" }),
   [WS_METHODS.gitRunStackedAction]: (payload) =>
     use("git.stacked_action", literal(payload, "action")),
