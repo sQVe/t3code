@@ -456,6 +456,12 @@ describe("thread action permissions", () => {
       "removeWorktree",
       "refreshStatus",
     ]);
+    // The server keeps a worktree with local changes only when removal is not forced.
+    expect(state.requests.find((request) => request.action === "removeWorktree")?.input).toEqual({
+      cwd: expect.any(String),
+      path: "/worktrees/thread",
+      force: false,
+    });
   });
 
   it("clears the drafts of the side chats deleted with it", async () => {
