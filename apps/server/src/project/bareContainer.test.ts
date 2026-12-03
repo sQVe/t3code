@@ -1,11 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import { TestClock } from "effect/testing";
 
@@ -93,27 +93,28 @@ it.layer(layer)("bare containers", (it) => {
     }),
   );
 
-  it.effect("names a new worktree after its branch when the name arrives in time", () =>
+  it.effect("names a new worktree after its branch, however long the name takes", () =>
     Effect.gen(function* () {
       const path = yield* Path.Path;
       const { container, source } = yield* makeContainer();
-      const limit = "5 seconds";
 
       assert.equal(
-        yield* branchNamedWorktreePath(container, Effect.succeed("fix/inbox"), limit),
+        yield* branchNamedWorktreePath(container, Effect.succeed("fix/inbox")),
         path.join(container, "fix-inbox"),
       );
       const waiting = yield* Deferred.make<void>();
       const slow = yield* branchNamedWorktreePath(
         container,
-        Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Effect.never)),
-        limit,
+        Deferred.succeed(waiting, undefined).pipe(
+          Effect.andThen(Effect.sleep("10 seconds")),
+          Effect.as("fix/slow"),
+        ),
       ).pipe(Effect.forkChild);
       yield* Deferred.await(waiting);
-      yield* TestClock.adjust(limit);
-      assert.isNull(yield* Fiber.join(slow));
-      assert.isNull(yield* branchNamedWorktreePath(source, Effect.never, limit));
-      assert.isNull(yield* branchNamedWorktreePath(container, Effect.fail("no name"), limit));
+      yield* TestClock.adjust("10 seconds");
+      assert.equal(yield* Fiber.join(slow), path.join(container, "fix-slow"));
+      assert.isNull(yield* branchNamedWorktreePath(source, Effect.never));
+      assert.isNull(yield* branchNamedWorktreePath(container, Effect.fail("no name")));
     }),
   );
 
