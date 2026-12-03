@@ -10,6 +10,7 @@ import {
   ExternalLauncherUnknownEditorError,
   ExternalLauncherUnsupportedEditorError,
   ExternalLauncherUnsupportedTargetError,
+  type CustomEditor,
   type EditorId,
   type FileManagerRevealKind,
   type LaunchEditorInput,
@@ -33,6 +34,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { makeStaleWhileRevalidate } from "../environment/staleWhileRevalidate.ts";
 import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
+import { expandCustomEditorCommand } from "./customEditorCommand.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
 export {
   ExternalLauncherError,
@@ -531,6 +533,10 @@ export class ExternalLauncher extends Context.Service<
     >;
     readonly launchBrowser: (target: string) => Effect.Effect<void, ExternalLauncherError>;
     readonly launchEditor: (input: LaunchEditorInput) => Effect.Effect<void, ExternalLauncherError>;
+    readonly launchCustomEditor: (
+      input: LaunchEditorInput,
+      editor: CustomEditor,
+    ) => Effect.Effect<void, ExternalLauncherError>;
   }
 >()("t3/process/externalLauncher") {}
 
@@ -871,6 +877,51 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
   yield* launchEditorProcess(launch);
 });
 
+const optionalString = (value: number | undefined) =>
+  value === undefined ? undefined : String(value);
+
+function customEditorTargetPosition(target: string, position: LaunchEditorInput["position"]) {
+  if (position !== undefined) {
+    return {
+      path: target,
+      line: optionalString(position.line),
+      column: optionalString(position.column),
+    };
+  }
+
+  return Option.match(parseTargetPathAndPosition(target), {
+    onNone: () => ({ path: target, line: undefined, column: undefined }),
+    onSome: ({ path, line, column }) => ({ path, line, column: Option.getOrUndefined(column) }),
+  });
+}
+
+const resolveCustomEditorLaunch = Effect.fn("externalLauncher.resolveCustomEditorLaunch")(
+  function* (
+    input: LaunchEditorInput,
+    editor: CustomEditor,
+  ): Effect.fn.Return<EditorLaunch, ExternalLauncherError, FileSystem.FileSystem | Path.Path> {
+    const path = yield* Path.Path;
+    const home = yield* HostProcess.HomeDirectory;
+    const cwd = expandHomePath(input.cwd, home);
+    const target = customEditorTargetPosition(cwd, input.position);
+    const isDirectory = yield* (yield* FileSystem.FileSystem).stat(target.path).pipe(
+      Effect.map((info) => info.type === "Directory"),
+      Effect.orElseSucceed(() => false),
+    );
+    const dir = isDirectory ? target.path : path.dirname(target.path);
+
+    const [command, ...args] = expandCustomEditorCommand(editor.command, { ...target, dir });
+    if (command === undefined) {
+      return yield* new ExternalLauncherCommandNotFoundError({
+        editor: input.editor,
+        command: editor.command,
+      });
+    }
+
+    return { editor: input.editor, target: cwd, command: expandHomePath(command, home), args };
+  },
+);
+
 const GRAPHICAL_SESSION_ENV_KEYS: ReadonlySet<string> = new Set([
   "DISPLAY",
   "WAYLAND_DISPLAY",
@@ -1088,6 +1139,14 @@ export const make = Effect.gen(function* () {
       function* (input) {
         return yield* provideCommandResolutionServices(
           launchEditor(input, cachedStockWindowsFolderClasses),
+        );
+      },
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+    ),
+    launchCustomEditor: Effect.fnUntraced(
+      function* (input, editor) {
+        return yield* provideCommandResolutionServices(
+          resolveCustomEditorLaunch(input, editor).pipe(Effect.flatMap(launchEditorProcess)),
         );
       },
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),

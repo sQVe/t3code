@@ -43,6 +43,7 @@ import {
   type OrchestrationV2StoredEvent,
   type OrchestrationV2ThreadShell,
   type OrchestrationProjectShell,
+  type ServerConfig,
   type ServerConfigStreamEvent,
   type ServerProvider,
 } from "@t3tools/contracts";
@@ -197,7 +198,57 @@ import {
   subscribeOrchestrationV2Shell,
   subscribeOrchestrationV2Thread,
   WS_RPC_SERVER_OPTIONS,
+  withLateConfigDiscovery,
 } from "./ws.ts";
+
+const snapshotConfig = (fields: Partial<ServerConfig>) =>
+  ({
+    availableEditors: [],
+    ...fields,
+    settings: { customEditors: [], ...fields.settings },
+  }) as unknown as ServerConfig;
+
+const settingsUpdated = (settings: object): ServerConfigStreamEvent => ({
+  version: 1,
+  type: "settingsUpdated",
+  payload: {
+    settings: { customEditors: [], ...settings } as unknown as ServerConfig["settings"],
+  },
+});
+
+it.effect("adds configured custom editors to late editors and settings updates", () =>
+  Effect.gen(function* () {
+    const neovim = { label: "Neovim", command: "nvim {path}" };
+    const events = yield* withLateConfigDiscovery(
+      snapshotConfig({
+        availableEditors: ["zed", "custom:Neovim"],
+        settings: { customEditors: [neovim] } as never,
+      }),
+      Stream.make(
+        settingsUpdated({ customEditors: [neovim] }),
+        settingsUpdated({ customEditors: [{ label: "Helix", command: "hx {path}" }] }),
+      ),
+      {
+        resolveAvailableEditors: () => Effect.succeed(["zed"]),
+        resolveFileManagerRevealKind: () => Effect.undefined,
+      },
+      { resolveTargets: () => Effect.succeed([]) },
+      { resolve: () => Effect.succeed([]) },
+    ).pipe(Stream.runCollect);
+
+    const lastSnapshot = Array.from(events)
+      .filter((event) => event.type === "snapshot")
+      .at(-1);
+    assert.deepEqual(
+      Array.from(events, (event) => event.type),
+      ["settingsUpdated", "snapshot"],
+    );
+    assert.deepEqual(
+      lastSnapshot?.type === "snapshot" ? lastSnapshot.config.availableEditors : undefined,
+      ["zed", "custom:Helix"],
+    );
+  }),
+);
 
 const ReplayTestLayer = OrchestrationEventStore.layer.pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
