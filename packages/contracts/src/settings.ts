@@ -16,6 +16,7 @@ import * as Struct from "effect/Struct";
 import * as SchemaTransformation from "effect/SchemaTransformation";
 import {
   EnvironmentId,
+  ForwardCompatibleArray,
   ForwardCompatibleNullable,
   CliArgsString,
   ForwardCompatibleOptional,
@@ -36,6 +37,7 @@ import {
   ThreadEnvMode,
   WorktreeSubmodules,
 } from "./environment.ts";
+import { CustomEditor } from "./editor.ts";
 import { KeybindingShortcut } from "./keybindings.ts";
 import {
   CustomModelSetting,
@@ -1504,6 +1506,10 @@ export const ServerSettings = Schema.Struct({
   ),
   defaultAutoPull: Schema.Boolean.pipe(Schema.withDecodingDefault(Effect.succeed(false))),
   defaultProjectScripts: Schema.Array(ProjectScript).pipe(
+    Schema.withDecodingDefault(Effect.succeed([])),
+  ),
+  // An invalid entry is dropped alone; a failed decode would reset every setting.
+  customEditors: ForwardCompatibleArray(CustomEditor).pipe(
     Schema.withDecodingDefault(Effect.succeed([])),
   ),
   projectScriptOverrides: Schema.Record(ProjectId, Schema.NullOr(Schema.Array(ProjectScript))).pipe(

@@ -78,3 +78,17 @@ it("opens a saved Devin preference", async () => {
     input: { cwd: "/work", editor: "devin" },
   });
 });
+
+it("prefers a custom editor over the file manager when nothing is stored", async () => {
+  state.allowed.add(secondary);
+  const open = useOpenInPreferredEditor(secondary, ["file-manager", "custom:Neovim"]);
+
+  expect(await open("/work/readme.md")).toMatchObject({
+    _tag: "Success",
+    value: "custom:Neovim",
+  });
+  expect(state.run).toHaveBeenCalledExactlyOnceWith({
+    environmentId: secondary,
+    input: { cwd: "/work/readme.md", editor: "custom:Neovim" },
+  });
+});

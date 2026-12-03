@@ -37,7 +37,7 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { type EditorIconOption, editorIconOptions } from "../editorIcons";
+import { availableEditorIconOptions, type EditorIconOption } from "../editorIcons";
 import { announce } from "~/lib/announce";
 import { cn } from "~/lib/utils";
 import { shellEnvironment } from "~/state/shell";
@@ -59,13 +59,10 @@ const resolveOpenInOptions = (
   availableEditors: ReadonlyArray<EditorId>,
   resolve: MessageResolver,
 ): ReadonlyArray<OpenInOption> => {
-  const availableEditorSet = new Set(availableEditors);
-  return editorIconOptions(platform)
-    .filter((option) => availableEditorSet.has(option.value))
-    .map((option) => ({
-      ...option,
-      label: editorLabelForPlatform(option.value, platform, resolve),
-    }));
+  return availableEditorIconOptions(platform, availableEditors).map((option) => ({
+    ...option,
+    label: editorLabelForPlatform(option.value, platform, resolve),
+  }));
 };
 
 function getOpenInIconClass(kind: OpenInOption["kind"]) {

@@ -149,8 +149,100 @@ export const EDITORS = [
   { id: "devin", label: "Devin", commands: ["devin-desktop"], launchStyle: "goto" },
 ] as const satisfies ReadonlyArray<EditorDefinition>;
 
-export const EditorId = Schema.Literals(EDITORS.map((e) => e.id));
+const CUSTOM_EDITOR_ID_PREFIX = "custom:";
+const CUSTOM_EDITOR_PLACEHOLDERS: ReadonlySet<string> = new Set(["path", "dir", "line", "column"]);
+const PLACEHOLDER_PATTERN = /\{([a-z]+)\}/g;
+
+export const BuiltInEditorId = Schema.Literals(EDITORS.map((e) => e.id));
+export type BuiltInEditorId = typeof BuiltInEditorId.Type;
+
+export const CustomEditorId = Schema.TemplateLiteral([CUSTOM_EDITOR_ID_PREFIX, Schema.String]);
+export type CustomEditorId = typeof CustomEditorId.Type;
+
+export const EditorId = Schema.Union([BuiltInEditorId, CustomEditorId]);
 export type EditorId = typeof EditorId.Type;
+
+export const isCustomEditorId = (id: EditorId): id is CustomEditorId =>
+  id.startsWith(CUSTOM_EDITOR_ID_PREFIX);
+
+/** Words split on whitespace; quotes group words and are removed. Undefined for an unclosed quote. */
+export function splitCommandTemplate(template: string): ReadonlyArray<string> | undefined {
+  const words: string[] = [];
+  let word: string | undefined;
+  let quote: string | undefined;
+
+  for (const character of template) {
+    if (quote !== undefined) {
+      if (character === quote) {
+        quote = undefined;
+      } else {
+        word += character;
+      }
+      continue;
+    }
+
+    if (character === '"' || character === "'") {
+      quote = character;
+      word ??= "";
+    } else if (/\s/.test(character)) {
+      if (word !== undefined) words.push(word);
+      word = undefined;
+    } else {
+      word = (word ?? "") + character;
+    }
+  }
+
+  if (quote !== undefined) return undefined;
+  if (word !== undefined) words.push(word);
+  return words;
+}
+
+export const commandTemplatePlaceholders = (word: string): ReadonlyArray<string> =>
+  Array.from(word.matchAll(PLACEHOLDER_PATTERN), (match) => match[1] ?? "");
+
+const hasOnlyKnownPlaceholders = (words: ReadonlyArray<string>) =>
+  words.every((word) =>
+    commandTemplatePlaceholders(word).every((name) => CUSTOM_EDITOR_PLACEHOLDERS.has(name)),
+  );
+
+const isCommandTemplate = Schema.makeFilter(
+  (template: string) => {
+    const words = splitCommandTemplate(template);
+    return words !== undefined && words.length > 0 && hasOnlyKnownPlaceholders(words);
+  },
+  {
+    expected:
+      "a command with closed quotes and only {path}, {dir}, {line} or {column} placeholders",
+  },
+);
+
+// Editor menu icons are cached under a comma-joined list of editor ids.
+const hasNoComma = Schema.makeFilter((label: string) => !label.includes(","), {
+  expected: "a label without commas",
+});
+
+export const CustomEditor = Schema.Struct({
+  label: TrimmedNonEmptyString.check(hasNoComma),
+  command: TrimmedNonEmptyString.check(isCommandTemplate),
+});
+export type CustomEditor = typeof CustomEditor.Type;
+
+export const customEditorId = (editor: CustomEditor): CustomEditorId =>
+  `${CUSTOM_EDITOR_ID_PREFIX}${editor.label}`;
+
+export const editorLabel = (id: EditorId): string | undefined =>
+  isCustomEditorId(id)
+    ? id.slice(CUSTOM_EDITOR_ID_PREFIX.length)
+    : EDITORS.find((editor) => editor.id === id)?.label;
+
+/** Replaces the custom editors in a discovered editor list with the configured ones. */
+export const withCustomEditors = (
+  availableEditors: ReadonlyArray<EditorId>,
+  customEditors: ReadonlyArray<CustomEditor>,
+): ReadonlyArray<EditorId> => [
+  ...availableEditors.filter((id) => !isCustomEditorId(id)),
+  ...new Set(customEditors.map(customEditorId)),
+];
 
 export const FileManagerRevealKind = Schema.Literals(["finder", "file-explorer", "files"]);
 export type FileManagerRevealKind = typeof FileManagerRevealKind.Type;
