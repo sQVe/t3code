@@ -5,10 +5,14 @@ import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
+import { TestClock } from "effect/testing";
 
 import * as ProcessRunner from "../processRunner.ts";
 import { git, makeContainer } from "./bareContainer.testkit.ts";
 import {
+  branchNamedWorktreePath,
   defaultBranch,
   ensureDefaultCheckout,
   findBareContainer,
@@ -86,6 +90,30 @@ it.layer(layer)("bare containers", (it) => {
       yield* fileSystem.makeDirectory(path.join(container, "fix-inbox"));
       yield* fileSystem.makeDirectory(path.join(container, "fix-inbox-2"));
       assert.equal(yield* siblingPath(container, "fix/inbox"), path.join(container, "fix-inbox-3"));
+    }),
+  );
+
+  it.effect("names a new worktree after its branch when the name arrives in time", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { container, source } = yield* makeContainer();
+      const limit = "5 seconds";
+
+      assert.equal(
+        yield* branchNamedWorktreePath(container, Effect.succeed("fix/inbox"), limit),
+        path.join(container, "fix-inbox"),
+      );
+      const waiting = yield* Deferred.make<void>();
+      const slow = yield* branchNamedWorktreePath(
+        container,
+        Deferred.succeed(waiting, undefined).pipe(Effect.andThen(Effect.never)),
+        limit,
+      ).pipe(Effect.forkChild);
+      yield* Deferred.await(waiting);
+      yield* TestClock.adjust(limit);
+      assert.isNull(yield* Fiber.join(slow));
+      assert.isNull(yield* branchNamedWorktreePath(source, Effect.never, limit));
+      assert.isNull(yield* branchNamedWorktreePath(container, Effect.fail("no name"), limit));
     }),
   );
 
