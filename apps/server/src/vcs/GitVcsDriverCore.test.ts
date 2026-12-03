@@ -5728,6 +5728,38 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         }),
     );
 
+    it.effect("drops only the given missing worktree's entry, and a removed one's", () =>
+      Effect.gen(function* () {
+        const cwd = yield* makeTmpDir();
+        const { initialBranch } = yield* initRepoWithCommit(cwd);
+        const pathService = yield* Path.Path;
+        const fileSystem = yield* FileSystem.FileSystem;
+        const parent = yield* makeTmpDir("git-worktrees-");
+        const driver = yield* GitVcsDriver.GitVcsDriver;
+        const [first, second, third] = ["first", "second", "third"].map((name) =>
+          pathService.join(parent, name),
+        );
+        for (const [index, worktreePath] of [first!, second!, third!].entries())
+          yield* driver.createWorktree({
+            cwd,
+            path: worktreePath,
+            refName: initialBranch,
+            newRefName: `feature/${index}`,
+          });
+        for (const worktreePath of [first!, second!, third!])
+          yield* fileSystem.remove(worktreePath, { recursive: true });
+
+        yield* driver.pruneWorktrees({ cwd, path: first! });
+        yield* driver.removeWorktree({ cwd, path: second! });
+        yield* driver.removeWorktree({ cwd, path: pathService.join(parent, "never-registered") });
+
+        const listed = yield* git(cwd, ["worktree", "list", "--porcelain"]);
+        assert.notInclude(listed, `worktree ${first}`);
+        assert.notInclude(listed, `worktree ${second}`);
+        assert.include(listed, `worktree ${third}`);
+      }),
+    );
+
     it.effect.each([["native", ""]] as const)(
       "force-removes a worktree without deleting junction targets: %s",
       ([, suffix]) =>
@@ -5850,34 +5882,6 @@ it.layer(layerTest)("GitVcsDriver core integration", (it) => {
         assert.isTrue(Result.isFailure(result));
         assert.isTrue(NodeFS.existsSync(pathService.join(worktreePath, ".git")));
         assert.include(yield* git(cwd, ["worktree", "list", "--porcelain"]), worktreePath);
-      }),
-    );
-
-    it.effect("prunes stale registrations when removing an already-gone worktree", () =>
-      Effect.gen(function* () {
-        const cwd = yield* makeTmpDir();
-        const { initialBranch } = yield* initRepoWithCommit(cwd);
-        const pathService = yield* Path.Path;
-        const fileSystem = yield* FileSystem.FileSystem;
-        const worktreesRoot = yield* makeTmpDir("git-worktrees-");
-        const stalePath = pathService.join(worktreesRoot, "stale");
-        const driver = yield* GitVcsDriver.GitVcsDriver;
-
-        yield* driver.createWorktree({
-          cwd,
-          path: stalePath,
-          refName: initialBranch,
-          newRefName: "feature/stale",
-        });
-        yield* fileSystem.remove(stalePath, { recursive: true });
-
-        yield* driver.removeWorktree({
-          cwd,
-          path: pathService.join(worktreesRoot, "never-registered"),
-        });
-
-        const registered = yield* git(cwd, ["worktree", "list", "--porcelain"]);
-        assert.notInclude(registered, "stale");
       }),
     );
   });
