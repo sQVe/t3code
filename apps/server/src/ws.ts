@@ -2549,6 +2549,31 @@ export const layerWsRpc = (
           .refreshStatus(cwd)
           .pipe(Effect.ignoreCause({ log: true }), Effect.forkDetach, Effect.asVoid);
 
+      const removeCheckedWorktree = (input: {
+        readonly cwd: string;
+        readonly path: string;
+        readonly force?: boolean | undefined;
+      }) =>
+        storageCleanup
+          .removalKeepReason({ cwd: input.cwd, path: input.path, force: input.force === true })
+          .pipe(
+            Effect.catch((cause) =>
+              Effect.succeed(`could not be inspected (${String(cause.message ?? cause)})`),
+            ),
+            Effect.flatMap((reason) =>
+              reason === null
+                ? gitWorkflow.removeWorktree(input)
+                : Effect.fail(
+                    new GitCommandError({
+                      operation: "StorageCleanup.removalKeepReason",
+                      command: "git worktree remove",
+                      cwd: input.cwd,
+                      detail: `Kept the worktree because it ${reason}.`,
+                    }),
+                  ),
+            ),
+          );
+
       const getOrchestrationV2ArchivedShellSnapshot = Effect.fn(
         "ws.orchestrationV2.getArchivedShellSnapshot",
       )(
@@ -4255,9 +4280,7 @@ export const layerWsRpc = (
                     detail: cause.detail,
                   }),
               ),
-              Effect.flatMap((removed) =>
-                removed ? Effect.void : gitWorkflow.removeWorktree(input),
-              ),
+              Effect.flatMap((removed) => (removed ? Effect.void : removeCheckedWorktree(input))),
               // No project-root refresh here: the client awaits vcs.refreshStatus right after, and a
               // second refresh would queue behind this one and reread an unchanged repository.
               // Subscribers of the removed checkout learn it is no longer a repository.

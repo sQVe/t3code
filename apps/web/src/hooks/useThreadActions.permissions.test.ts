@@ -474,6 +474,12 @@ describe("thread action permissions", () => {
     const sideChatRef = scopeThreadRef(secondary, sideChatId);
     setThreadDetailsExpanded(sideChatRef, "issues", true);
     await expectWorktreeDelete("removed");
+    // The server keeps a worktree with local changes only when removal is not forced.
+    expect(state.requests.find((request) => request.action === "removeWorktree")?.input).toEqual({
+      cwd: expect.any(String),
+      path: "/worktrees/thread",
+      force: false,
+    });
     expect(readThreadDetailsExpanded(sideChatRef, "issues")).toBe(false);
   });
 
