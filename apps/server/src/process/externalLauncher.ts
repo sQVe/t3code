@@ -885,7 +885,11 @@ const launchEditor = Effect.fn("externalLauncher.launchEditor")(function* (
 const optionalString = (value: number | undefined) =>
   value === undefined ? undefined : String(value);
 
-function customEditorTargetPosition(target: string, position: LaunchEditorInput["position"]) {
+function customEditorTargetPosition(
+  target: string,
+  position: LaunchEditorInput["position"],
+  targetExists: boolean,
+) {
   if (position !== undefined) {
     return {
       path: target,
@@ -894,7 +898,9 @@ function customEditorTargetPosition(target: string, position: LaunchEditorInput[
     };
   }
 
-  return Option.match(parseTargetPathAndPosition(target), {
+  // `report:2026` is a legal filename, so a suffix is a position only when the exact path is missing.
+  const parsedTarget = targetExists ? Option.none() : parseTargetPathAndPosition(target);
+  return Option.match(parsedTarget, {
     onNone: () => ({ path: target, line: undefined, column: undefined }),
     onSome: ({ path, line, column }) => ({ path, line, column: Option.getOrUndefined(column) }),
   });
@@ -907,9 +913,11 @@ const resolveCommandTemplateLaunch = Effect.fn("externalLauncher.resolveCommandT
   ): Effect.fn.Return<EditorLaunch, ExternalLauncherError, FileSystem.FileSystem | Path.Path> {
     const path = yield* Path.Path;
     const home = yield* HostProcess.HomeDirectory;
+    const fileSystem = yield* FileSystem.FileSystem;
     const cwd = expandHomePath(input.cwd, home);
-    const target = customEditorTargetPosition(cwd, input.position);
-    const isDirectory = yield* (yield* FileSystem.FileSystem).stat(target.path).pipe(
+    const targetExists = yield* fileSystem.exists(cwd).pipe(Effect.orElseSucceed(() => false));
+    const target = customEditorTargetPosition(cwd, input.position, targetExists);
+    const isDirectory = yield* fileSystem.stat(target.path).pipe(
       Effect.map((info) => info.type === "Directory"),
       Effect.orElseSucceed(() => false),
     );
