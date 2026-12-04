@@ -863,12 +863,16 @@ export const make = Effect.gen(function* () {
           !input.shift &&
           input.key.toLowerCase() === "w",
       );
-      // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it.
+      // A held Cmd/Ctrl+W closes one tab or terminal, not each one behind it. Off macOS,
+      // plain Ctrl+W deletes words in text fields and shells, so its repeats must reach them;
+      // the renderer ignores repeated close commands itself.
       if (input.type !== "keyDown" || !input.isAutoRepeat) return;
-      const modifier = environment.platform === "darwin" ? input.meta : input.control;
-      if (modifier && !input.alt && !input.shift && input.key.toLowerCase() === "w") {
-        event.preventDefault();
-      }
+      if (input.alt || input.key.toLowerCase() !== "w") return;
+      const isClose =
+        environment.platform === "darwin"
+          ? input.meta && !input.shift
+          : input.control && input.shift;
+      if (isClose) event.preventDefault();
     });
     window.webContents.on("input-event", (_event, input) => {
       if (window.isDestroyed()) return;
