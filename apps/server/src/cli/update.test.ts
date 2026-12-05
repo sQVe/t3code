@@ -13,6 +13,7 @@ import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 import * as TestConsole from "effect/testing/TestConsole";
 import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
@@ -97,18 +98,13 @@ const unusedProcessRunnerLayer = Layer.succeed(
   }),
 );
 
-it.effect("authenticates each release page until the requested channel is found", () =>
+it.effect("authenticates each fork release page until the requested channel is found", () =>
   Effect.gen(function* () {
-    const pages: string[] = [];
+    const requests: HttpClientRequest.HttpClientRequest[] = [];
     const httpClient = HttpClient.make((request) => {
-      const url = new URL(request.url);
-      assert.equal(url.origin, "https://api.github.com");
-      assert.equal(url.pathname, "/repos/pingdotgg/t3code/releases");
-      assert.equal(request.headers.accept, "application/vnd.github+json");
-      assert.equal(request.headers.authorization, "Bearer gh-token");
-      const page = url.searchParams.get("page") ?? "";
-      pages.push(`${page}/${url.searchParams.get("per_page")}`);
-      const tag_name = page === "1" ? "v1.2.4-preview.20260101.1" : "v1.2.3";
+      requests.push(request);
+      const page = new URL(request.url).searchParams.get("page");
+      const tag_name = page === "1" ? "v1.2.4" : "v1.2.3-fork";
       return Effect.succeed(HttpClientResponse.fromWeb(request, Response.json([{ tag_name }])));
     });
     const version = yield* resolveNewestVersion("stable").pipe(
@@ -116,7 +112,18 @@ it.effect("authenticates each release page until the requested channel is found"
       Effect.provideService(HttpClient.HttpClient, httpClient),
     );
     assert.equal(version, "1.2.3");
-    assert.deepStrictEqual(pages, ["1/20", "1/100", "2/100"]);
+    assert.deepStrictEqual(
+      requests.map((request) => request.url),
+      [
+        "https://api.github.com/repos/sQVe/t3code/releases?per_page=20&page=1",
+        "https://api.github.com/repos/sQVe/t3code/releases?per_page=100&page=1",
+        "https://api.github.com/repos/sQVe/t3code/releases?per_page=100&page=2",
+      ],
+    );
+    for (const { headers } of requests) {
+      assert.equal(headers.accept, "application/vnd.github+json");
+      assert.equal(headers.authorization, "Bearer gh-token");
+    }
   }),
 );
 
