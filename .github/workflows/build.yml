@@ -202,6 +202,7 @@ jobs:
           archive="t3-$VERSION-linux-x64.tar.gz"
           node scripts/smoke-cli-archive.ts --archive "out/$archive" --expect-version "$VERSION"
           (cd out && sha256sum "$archive" > "$archive.sha256")
+          cp "out/$archive.sha256" out/SHA256SUMS
 
       - name: Publish release
         if: steps.pick.outputs.skip == 'false'
@@ -222,7 +223,7 @@ jobs:
           notes="Upstream [$TAG](https://github.com/$UPSTREAM/releases/tag/$TAG) with this fork's patch:"$'\n\n'"$LOG"
           gh release create "$RELEASE" --repo "$GITHUB_REPOSITORY" --target "$target" \
             --title "T3 Code $VERSION (fork)" --notes "$notes" --latest \
-            out/*.AppImage out/*.tar.gz out/*.sha256
+            out/*.AppImage out/*.tar.gz out/*.sha256 out/SHA256SUMS
 
       - name: Check out this branch
         if: steps.pick.outputs.skip == 'false'
