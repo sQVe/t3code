@@ -18,7 +18,7 @@ This branch holds the tooling for a patched build of [T3 Code](https://github.co
 
 1. rebases `patches` onto the new tag. A conflict only in `docs/` keeps upstream's text; any other conflict fails the run;
 2. pushes the rebased branch, if `FORK_PUSH_TOKEN` is set;
-3. builds the x86_64 AppImage and publishes it as release `<tag>-fork`;
+3. publishes the x86_64 AppImage and the self-contained Linux x64 CLI archive (`t3-<version>-linux-x64.tar.gz`) as release `<tag>-fork`, with a `.sha256` file for each;
 4. updates `pkgver`, `pkgrel` and the checksum in the PKGBUILD on this branch.
 
 `FORK_PUSH_TOKEN` is a fine-grained token for this repository with **Contents** and **Workflows** write access. `GITHUB_TOKEN` can't push the rebased branch, because each upstream release changes files in `.github/workflows`.

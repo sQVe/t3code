@@ -1,8 +1,8 @@
 name: Build patched release
 
 # Rebases the patch branch onto upstream's latest stable release, builds a
-# Linux AppImage, publishes it as a release on this fork, and points the
-# PKGBUILD on this branch at it. See README.md.
+# Linux AppImage and CLI archive, publishes them on this fork, and points the
+# PKGBUILD on this branch at the AppImage. See README.md.
 
 on:
   schedule:
@@ -150,16 +150,14 @@ jobs:
         if: steps.pick.outputs.skip == 'false'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libsecret-1-dev pkg-config imagemagick libgtk-3-0t64 libnss3 libasound2t64 libgbm1
+          sudo apt-get install -y libsecret-1-dev pkg-config imagemagick libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libatomic1 patchelf
 
       - name: Setup dependencies
         if: steps.pick.outputs.skip == 'false'
         uses: ./.github/actions/setup-ci-deps
 
-      - name: Build AppImage
+      - name: Load public T3 Connect config
         if: steps.pick.outputs.skip == 'false'
-        env:
-          VERSION: ${{ steps.pick.outputs.version }}
         run: |
           set -euo pipefail
           # The same public relay and sign-in values as upstream's own builds.
@@ -167,8 +165,15 @@ jobs:
           for name in T3CODE_CLERK_PUBLISHABLE_KEY T3CODE_CLERK_JWT_TEMPLATE T3CODE_CLERK_CLI_OAUTH_CLIENT_ID T3CODE_RELAY_URL; do
             value="$(env_example "$name")"
             [[ -n "$value" ]] || { echo "::error::$name is missing from .env.example"; exit 1; }
-            export "$name=$value"
+            printf '%s=%s\n' "$name" "$value" >> "$GITHUB_ENV"
           done
+
+      - name: Build AppImage
+        if: steps.pick.outputs.skip == 'false'
+        env:
+          VERSION: ${{ steps.pick.outputs.version }}
+        run: |
+          set -euo pipefail
           vp run dist:desktop:artifact --platform linux --target AppImage --arch x64 --build-version "$VERSION" --verbose
 
           shopt -s nullglob
@@ -177,6 +182,26 @@ jobs:
           mkdir -p out
           mv "${images[0]}" "out/t3code-$VERSION-x86_64.AppImage"
           (cd out && sha256sum "t3code-$VERSION-x86_64.AppImage" > "t3code-$VERSION-x86_64.AppImage.sha256")
+
+      - name: Build CLI archive
+        if: steps.pick.outputs.skip == 'false'
+        env:
+          VERSION: ${{ steps.pick.outputs.version }}
+        run: |
+          set -euo pipefail
+          node scripts/update-release-package-versions.ts "$VERSION"
+          node apps/server/scripts/cli.ts build-exe --verbose
+
+          # The AppImage build leaves the branded client and the compiled resource monitor.
+          resource_monitor_dir="$RUNNER_TEMP/cli-resource-monitor"
+          install -Dm755 native/resource-monitor/target/x86_64-unknown-linux-gnu/release/t3-resource-monitor \
+            "$resource_monitor_dir/linux-x64/t3-resource-monitor"
+          node scripts/build-cli-archive.ts --platform linux --arch x64 --version "$VERSION" \
+            --resource-monitor-dir "$resource_monitor_dir" --output-dir out
+
+          archive="t3-$VERSION-linux-x64.tar.gz"
+          node scripts/smoke-cli-archive.ts --archive "out/$archive" --expect-version "$VERSION"
+          (cd out && sha256sum "$archive" > "$archive.sha256")
 
       - name: Publish release
         if: steps.pick.outputs.skip == 'false'
@@ -197,7 +222,7 @@ jobs:
           notes="Upstream [$TAG](https://github.com/$UPSTREAM/releases/tag/$TAG) with this fork's patch:"$'\n\n'"$LOG"
           gh release create "$RELEASE" --repo "$GITHUB_REPOSITORY" --target "$target" \
             --title "T3 Code $VERSION (fork)" --notes "$notes" --latest \
-            out/*.AppImage out/*.sha256
+            out/*.AppImage out/*.tar.gz out/*.sha256
 
       - name: Check out this branch
         if: steps.pick.outputs.skip == 'false'
