@@ -647,14 +647,18 @@ export const make = Effect.gen(function* () {
       Effect.flatMap(
         Effect.fnUntraced(function* (shell) {
           if (shell === "exited" || commandLine === null) return false;
+          // Typed keys run the line editor's key bindings (zsh-autopair, autopair.fish), which
+          // rewrite the command, and macOS zsh garbles long typed-ahead multiline input. A live
+          // line editor inserts a paste as-is. PowerShell and cmd skip the readiness wait.
+          const lineEditorLive =
+            shell === "ready" && completionShell !== "powershell" && completionShell !== null;
           const writeInput = {
             threadId: input.threadId,
             terminalId,
             // A shell that exited before this write would otherwise drop it without an error.
             ...(shellPid === null ? {} : { expectedPid: shellPid }),
-            // macOS zsh garbles long typed-ahead multiline input; a live line editor takes it as one paste.
             data: projectScriptTerminalInput(
-              shell === "ready" && completionShell === "posix" && commandLine.includes("\r")
+              lineEditorLive
                 ? `\x1b[200~${commandLine.replaceAll("\r", "\n")}\x1b[201~`
                 : commandLine,
             ),
