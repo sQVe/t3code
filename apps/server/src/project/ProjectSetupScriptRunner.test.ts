@@ -221,6 +221,17 @@ describe("ProjectSetupScriptRunner", () => {
     }),
   );
 
+  it.effect.each(["/bin/zsh", "/usr/bin/fish"])(
+    "pastes a one-line command into the %s line editor so key bindings cannot rewrite it",
+    (shell) =>
+      Effect.gen(function* () {
+        const { writes, emit } = yield* setup({ shell });
+        yield* emit({ ...event, type: "output", data: "% \x1b[?2004h" });
+        const submitted = yield* Queue.take(writes);
+        expect(submitted).toMatch(/^ \x1b\[200~[^\x1b]*vp i[^\x1b]*\x1b\[201~\r$/);
+      }),
+  );
+
   it.effect("types into a quiet shell that has no line editor and completes at its prompt", () =>
     Effect.gen(function* () {
       const { writes, emit, completion } = yield* setup({
