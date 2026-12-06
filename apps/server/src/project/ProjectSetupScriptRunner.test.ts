@@ -221,14 +221,19 @@ describe("ProjectSetupScriptRunner", () => {
     }),
   );
 
-  it.effect.each(["/bin/zsh", "/usr/bin/fish", "/usr/bin/nu"])(
-    "pastes a one-line command into the %s line editor so key bindings cannot rewrite it",
-    (shell) =>
+  it.effect.each([
+    { shell: "/bin/zsh", body: "vp i" },
+    { shell: "/usr/bin/fish", body: "begin\nvp i\nend;" },
+    { shell: "/usr/bin/nu", body: "vp i" },
+  ])(
+    "pastes a one-line command into the $shell line editor so key bindings cannot rewrite it",
+    ({ shell, body }) =>
       Effect.gen(function* () {
         const { writes, emit } = yield* setup({ shell });
         yield* emit({ ...event, type: "output", data: "% \x1b[?2004h" });
         const submitted = yield* Queue.take(writes);
-        expect(submitted).toMatch(/^ \x1b\[200~[^\x1b\r]*vp i[^\x1b\r]*\x1b\[201~\r$/);
+        expect(submitted).toMatch(/^ \x1b\[200~[^\x1b\r]*\x1b\[201~\r$/);
+        expect(submitted).toContain(body);
       }),
   );
 
