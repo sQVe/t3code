@@ -4,10 +4,16 @@ import {
   type ConnectionTarget,
 } from "@t3tools/client-runtime/connection";
 import {
+  AuthOrchestrationOperateScope,
+  buildRemoteOpenUrl,
+  customEditorId,
+  isCustomEditorId,
   REMOTE_CAPABLE_EDITOR_IDS,
   type EditorId,
   type EnvironmentId,
+  type LaunchEditorInput,
   type RemoteOpenTarget,
+  type ServerSettings,
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -18,8 +24,13 @@ import { browserClientOs, type BrowserIdentity } from "~/connection/clientMetada
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isLoopbackHostname } from "~/environments/primary/target";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { environmentPresentations } from "~/state/presentation";
-import { hostEnvironmentIdAtom } from "~/state/primaryEnvironment";
+import { hostEnvironmentIdAtom, localEnvironmentIdAtom } from "~/state/primaryEnvironment";
+import { serverEnvironment } from "~/state/server";
+import { readEnvironmentScope, useEnvironmentScope } from "~/state/session";
+import { shellEnvironment } from "~/state/shell";
+import { useAtomCommand } from "~/state/use-atom-command";
 
 export interface RemoteOpenHost {
   readonly kind: "ssh-alias" | RemoteOpenTarget["kind"];
@@ -205,4 +216,111 @@ const REMOTE_OPEN_HINT_KEY = "t3code:remote-open-hint-seen";
 export function useRemoteOpenHint(): readonly [seen: boolean, markSeen: () => void] {
   const [seen, setSeen] = useLocalStorage(REMOTE_OPEN_HINT_KEY, false, Schema.Boolean);
   return [seen, () => setSeen(true)] as const;
+}
+
+/** Editors for a remote environment: URL editors, plus this machine's remote commands. */
+export function remoteEditorIds(
+  remoteCapableEditors: ReadonlyArray<EditorId>,
+  localSettings: Pick<ServerSettings, "customEditors" | "remoteFileManagerCommand"> | null,
+): ReadonlyArray<EditorId> {
+  if (localSettings === null) return remoteCapableEditors;
+
+  const customEditors = localSettings.customEditors.filter(
+    (editor) => editor.remoteCommand !== undefined,
+  );
+  const fileManager: ReadonlyArray<EditorId> =
+    localSettings.remoteFileManagerCommand === undefined ? [] : ["file-manager"];
+  return [...remoteCapableEditors, ...new Set(customEditors.map(customEditorId)), ...fileManager];
+}
+
+export interface RemoteEditorTarget {
+  readonly path: string;
+  readonly isFile: boolean;
+  readonly position?: LaunchEditorInput["position"];
+}
+
+export type RemoteEditorOpenPlan =
+  | { readonly _tag: "Url"; readonly url: string }
+  | { readonly _tag: "Launch"; readonly input: LaunchEditorInput };
+
+/** Custom editors and the file manager run on this machine; other editors open a remote URL. */
+export function planRemoteEditorOpen(
+  editor: EditorId,
+  host: RemoteOpenHost,
+  target: RemoteEditorTarget,
+): RemoteEditorOpenPlan | undefined {
+  if (isCustomEditorId(editor) || editor === "file-manager") {
+    return {
+      _tag: "Launch",
+      input: {
+        cwd: target.path,
+        editor,
+        ...(target.position === undefined ? {} : { position: target.position }),
+        remote: {
+          host: host.host,
+          ...(host.username === undefined ? {} : { username: host.username }),
+          isFile: target.isFile,
+        },
+      },
+    };
+  }
+
+  const url = buildRemoteOpenUrl({
+    editor,
+    ...host,
+    absolutePath: target.path,
+    isFile: target.isFile,
+  });
+  return url === undefined ? undefined : { _tag: "Url", url };
+}
+
+export interface RemoteEditorOpen {
+  readonly host: RemoteOpenHost;
+  readonly editors: ReadonlyArray<EditorId>;
+  /** Resolves false when nothing opened. */
+  readonly open: (editor: EditorId, target: RemoteEditorTarget) => Promise<boolean>;
+}
+
+const NO_SETTINGS_ATOM = Atom.make(null);
+
+/**
+ * Opens a remote environment's files on this machine. Remote commands run through this machine's
+ * own server, which exists only in the desktop app.
+ */
+export function useRemoteEditorOpen(environmentId: EnvironmentId | null): RemoteEditorOpen | null {
+  const remote = useRemoteOpenState(environmentId);
+  const remoteCapableEditors = useRemoteCapableEditors();
+  const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
+  const localEnvironmentId = useAtomValue(localEnvironmentIdAtom);
+  const launchEnvironmentId =
+    window.desktopBridge !== undefined && localEnvironmentId !== environmentId
+      ? localEnvironmentId
+      : null;
+  const canLaunch = useEnvironmentScope(launchEnvironmentId, AuthOrchestrationOperateScope);
+  const localSettings = useAtomValue(
+    launchEnvironmentId === null
+      ? NO_SETTINGS_ATOM
+      : serverEnvironment.settingsValueAtom(launchEnvironmentId),
+  );
+  // Stable, so effects that list it do not resubscribe on every render.
+  const open = useStableCallback(
+    async (editor: EditorId, target: RemoteEditorTarget): Promise<boolean> => {
+      if (remote.mode !== "remote-links") return false;
+      const plan = planRemoteEditorOpen(editor, remote.host, target);
+      if (plan === undefined) return false;
+      if (plan._tag === "Url") return openRemoteEditorUrl(plan.url);
+      if (launchEnvironmentId === null) return false;
+      if (!readEnvironmentScope(launchEnvironmentId, AuthOrchestrationOperateScope)) return false;
+
+      const result = await openInEditor({ environmentId: launchEnvironmentId, input: plan.input });
+      return result._tag === "Success";
+    },
+  );
+  if (remote.mode !== "remote-links") return null;
+
+  return {
+    host: remote.host,
+    editors: remoteEditorIds(remoteCapableEditors, canLaunch ? localSettings : null),
+    open,
+  };
 }

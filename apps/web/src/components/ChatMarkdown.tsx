@@ -22,6 +22,7 @@ import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
+  editorLabel,
   SOURCE_CONTROL_MEDIA_ASSET,
 } from "@t3tools/contracts";
 import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
@@ -61,6 +62,7 @@ import {
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
+  type AtomCommandResult,
 } from "@t3tools/client-runtime/state/runtime";
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import type {
@@ -153,7 +155,11 @@ import { readLocalApi } from "../localApi";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { hostEnvironmentIdAtom, primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { cn } from "../lib/utils";
-import { resolveRemoteOpenState, useRemoteOpenResolution } from "../remoteOpen";
+import {
+  resolveRemoteOpenState,
+  useRemoteEditorOpen,
+  useRemoteOpenResolution,
+} from "../remoteOpen";
 import { rightPanelHostRef, useRightPanelStore } from "../rightPanelStore";
 import { useOpenIssueLink } from "../lib/openIssueLink";
 import {
@@ -778,12 +784,35 @@ function useChatMarkdownState(
         ? issueTrackerEnvironment.connections({ environmentId, input: {} })
         : null,
     ).data ?? undefined;
-  const [preferredEditor] = usePreferredEditor(availableEditors);
+  const remoteEditorOpen = useRemoteEditorOpen(environmentId);
+  // Remote editors run on the viewing machine, as in the "Open in" picker.
+  const [preferredEditor] = usePreferredEditor(remoteEditorOpen?.editors ?? availableEditors);
   const preferredEditorMenuLabel = openInEditorMenuLabel(preferredEditor, messages);
   const openInPreferredEditor = useOpenInPreferredEditor(environmentId, availableEditors, cwd);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, {
     reportFailure: false,
   });
+  const openInRemoteEditor =
+    remoteEditorOpen === null || preferredEditor === null
+      ? undefined
+      : async (
+          meta: MarkdownFileLinkMeta,
+          absolutePath: string,
+        ): Promise<AtomCommandResult<void, Error>> => {
+          const opened = await remoteEditorOpen.open(preferredEditor, {
+            path: absolutePath,
+            isFile: true,
+            position: {
+              ...(meta.line === undefined ? {} : { line: meta.line }),
+              ...(meta.column === undefined ? {} : { column: meta.column }),
+            },
+          });
+          if (opened) return AsyncResult.success(undefined);
+          const editor = editorLabel(preferredEditor) ?? preferredEditor;
+          return AsyncResult.failure(
+            Cause.fail(new Error(m(msg`Could not open in ${{ editor }}`))),
+          );
+        };
   const revealFileInFileManager = (filePath: string) => {
     if (environmentId === null) {
       return Promise.resolve(
@@ -1102,7 +1131,10 @@ function useChatMarkdownState(
                   openInPreferredEditor(
                     markdownFileEditorTarget(fileLinkMeta, await resolveHostPath()),
                   )
-              : undefined
+              : openInRemoteEditor !== undefined
+                ? async () =>
+                    openInRemoteEditor(fileLinkMeta, (await resolveHostPath()).absolutePath)
+                : undefined
         }
         resolveDragPath={async () =>
           resolvePathLinkTarget((await resolveHostPath()).absolutePath, cwd ?? "")

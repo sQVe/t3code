@@ -7,7 +7,7 @@ import type { RemoteOpenResolution } from "./remoteOpen";
 const state = vi.hoisted(() => ({
   remoteOpen: { state: { mode: "local-exec" }, isResolved: true } as RemoteOpenResolution,
   openInEditor: vi.fn(async () => ({ _tag: "Success" })),
-  openRemoteEditorUrl: vi.fn(async (_url: string) => true),
+  openRemoteEditor: vi.fn(async (_editor: string, _target: unknown) => true),
 }));
 
 vi.mock("@effect/atom-react", () => ({
@@ -31,8 +31,14 @@ vi.mock("./state/use-atom-command", () => ({ useAtomCommand: () => state.openInE
 vi.mock(import("./remoteOpen"), async (original) => ({
   ...(await original()),
   useRemoteOpenResolution: () => state.remoteOpen,
-  useRemoteCapableEditors: () => ["vscode"],
-  openRemoteEditorUrl: state.openRemoteEditorUrl,
+  useRemoteEditorOpen: () =>
+    state.remoteOpen.state.mode === "remote-links"
+      ? {
+          host: state.remoteOpen.state.host,
+          editors: ["vscode", "custom:Neovim", "file-manager"],
+          open: state.openRemoteEditor,
+        }
+      : null,
 }));
 
 const BASE_TARGET = {
@@ -56,29 +62,36 @@ describe("useFileContextMenu", () => {
     expect(state.openInEditor).not.toHaveBeenCalled();
   });
 
-  it("opens files over SSH remote links instead of on the server host", async () => {
+  it("opens files on the viewing machine for a remote environment", async () => {
     state.remoteOpen = {
       state: { mode: "remote-links", host: { kind: "ssh-alias", host: "box", username: "me" } },
       isResolved: true,
     };
     state.openInEditor.mockClear();
-    state.openRemoteEditorUrl.mockClear();
+    state.openRemoteEditor.mockClear();
     const menu = useFileContextMenu(BASE_TARGET.environmentId);
 
     expect(menu.buildItems(BASE_TARGET)).toEqual([
       {
         id: "open-with",
         label: "Open with",
-        children: [{ id: "editor:vscode", label: "VS Code" }],
+        children: [
+          { id: "editor:vscode", label: "VS Code" },
+          { id: "editor:custom:Neovim", label: "Neovim" },
+        ],
       },
     ]);
     await menu.activate("open", BASE_TARGET);
     await menu.activate("editor:vscode", BASE_TARGET);
-    await menu.activate("editor:vscode", { ...BASE_TARGET, filePath: "src", isDirectory: true });
+    await menu.activate("editor:custom:Neovim", {
+      ...BASE_TARGET,
+      filePath: "src",
+      isDirectory: true,
+    });
     expect(state.openInEditor).not.toHaveBeenCalled();
-    expect(state.openRemoteEditorUrl.mock.calls).toEqual([
-      ["vscode://vscode-remote/ssh-remote+me%40box/workspace/project/src/index.ts:1:1"],
-      ["vscode://vscode-remote/ssh-remote+me%40box/workspace/project/src?windowId=_blank"],
+    expect(state.openRemoteEditor.mock.calls).toEqual([
+      ["vscode", { path: "/workspace/project/src/index.ts", isFile: true }],
+      ["custom:Neovim", { path: "/workspace/project/src", isFile: false }],
     ]);
   });
 
