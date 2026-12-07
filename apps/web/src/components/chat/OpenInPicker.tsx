@@ -2,7 +2,6 @@ import { useAtomValue } from "@effect/atom-react";
 import { ThreadDetailsControl } from "./ThreadDetailsControl";
 import {
   AuthOrchestrationOperateScope,
-  buildRemoteOpenUrl,
   EditorId,
   type EnvironmentId,
 } from "@t3tools/contracts";
@@ -15,8 +14,8 @@ import { usePreferredEditor } from "../../editorPreferences";
 import { editorLabelForPlatform } from "../../editorLabels";
 import type { MessageResolver } from "../../i18n/messages";
 import {
-  openRemoteEditorUrl,
   useRemoteCapableEditors,
+  useRemoteEditorOpen,
   useRemoteOpenHint,
   useRemoteOpenState,
 } from "../../remoteOpen";
@@ -102,6 +101,7 @@ export const OpenInPicker = memo(function OpenInPicker({
   const isHostEditorDenied = remote.mode === "local-exec" && !canOperateHost;
   const canOpenEditor = remote.mode !== "remote-unavailable" && !isHostEditorDenied;
   const [menuOpen, setMenuOpen] = useComposerMenuState(isHostEditorDenied);
+  const remoteEditorOpen = useRemoteEditorOpen(environmentId);
   const remoteCapableEditors = useRemoteCapableEditors();
   const [remoteHintSeen, markRemoteHintSeen] = useRemoteOpenHint();
   const environmentLabel = useAtomValue(
@@ -109,7 +109,10 @@ export const OpenInPicker = memo(function OpenInPicker({
     (catalog) => catalog.entries.get(environmentId)?.target.label ?? null,
   );
   // Remote editors run on the viewing machine; only desktop can probe that PATH.
-  const effectiveEditors = remote.mode === "local-exec" ? availableEditors : remoteCapableEditors;
+  const effectiveEditors =
+    remote.mode === "local-exec"
+      ? availableEditors
+      : (remoteEditorOpen?.editors ?? remoteCapableEditors);
   const [preferredEditor, setPreferredEditor] = usePreferredEditor(effectiveEditors);
   const isEditorUnavailable = (editor: EditorId | null) =>
     editor === "file-manager" && fileManagerAction === "unavailable";
@@ -119,17 +122,13 @@ export const OpenInPicker = memo(function OpenInPicker({
     const editor = editorId ?? preferredEditor;
     if (!editor || isEditorUnavailable(editor)) return false;
     if (remote.mode === "remote-unavailable") return false;
-    if (remote.mode === "remote-links") {
-      const url = buildRemoteOpenUrl({
-        editor,
-        ...remote.host,
-        absolutePath: openInCwd,
+    if (remoteEditorOpen !== null) {
+      // Only record hint-seen/preferred when something opened (an older desktop build can refuse
+      // the editor scheme).
+      const opened = await remoteEditorOpen.open(editor, {
+        path: openInCwd,
         isFile: openInCwdIsFile,
       });
-      if (url === undefined) return false;
-      // Only record hint-seen/preferred when the shell actually accepted
-      // the URL (an older desktop build can refuse the editor scheme).
-      const opened = await openRemoteEditorUrl(url);
       if (!opened) return false;
       markRemoteHintSeen();
       setPreferredEditor(editor);
