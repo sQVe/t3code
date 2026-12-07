@@ -38,7 +38,7 @@ import { makeStaleWhileRevalidate } from "../environment/staleWhileRevalidate.ts
 import * as WindowsShellOpen from "./windowsShellOpen.ts";
 import * as DesktopTelemetryReceiver from "../resourceTelemetry/DesktopTelemetryReceiver.ts";
 import { toHostDrivePath } from "../workspace/hostDrivePath.ts";
-import { expandCustomEditorCommand } from "./customEditorCommand.ts";
+import { expandCustomEditorCommand, expandRemoteEditorCommand } from "./customEditorCommand.ts";
 import { WindowsVerbatimSpawn } from "./windowsVerbatimSpawn.ts";
 export {
   ExternalLauncherError,
@@ -1212,13 +1212,9 @@ function customEditorTargetPosition(
   });
 }
 
-const resolveCommandTemplateLaunch = Effect.fn("externalLauncher.resolveCommandTemplateLaunch")(
-  function* (
-    input: LaunchEditorInput,
-    template: string,
-  ): Effect.fn.Return<EditorLaunch, ExternalLauncherError, FileSystem.FileSystem | Path.Path> {
+const expandLocalCommandTemplate = Effect.fn("externalLauncher.expandLocalCommandTemplate")(
+  function* (input: LaunchEditorInput, template: string, home: string) {
     const path = yield* Path.Path;
-    const home = yield* HostProcess.HomeDirectory;
     const fileSystem = yield* FileSystem.FileSystem;
     const cwd = expandHomePath(input.cwd, home);
     const targetExists = yield* fileSystem.exists(cwd).pipe(Effect.orElseSucceed(() => false));
@@ -1229,7 +1225,24 @@ const resolveCommandTemplateLaunch = Effect.fn("externalLauncher.resolveCommandT
     );
     const dir = isDirectory ? target.path : path.dirname(target.path);
 
-    const [command, ...args] = expandCustomEditorCommand(template, { ...target, dir });
+    return expandCustomEditorCommand(template, { ...target, dir });
+  },
+);
+
+const resolveCommandTemplateLaunch = Effect.fn("externalLauncher.resolveCommandTemplateLaunch")(
+  function* (
+    input: LaunchEditorInput,
+    template: string,
+  ): Effect.fn.Return<EditorLaunch, ExternalLauncherError, FileSystem.FileSystem | Path.Path> {
+    const home = yield* HostProcess.HomeDirectory;
+    const [command, ...args] =
+      input.remote === undefined
+        ? yield* expandLocalCommandTemplate(input, template, home)
+        : expandRemoteEditorCommand(template, {
+            path: input.cwd,
+            position: input.position,
+            remote: input.remote,
+          });
     if (command === undefined) {
       return yield* new ExternalLauncherCommandNotFoundError({
         editor: input.editor,
@@ -1237,7 +1250,8 @@ const resolveCommandTemplateLaunch = Effect.fn("externalLauncher.resolveCommandT
       });
     }
 
-    return { editor: input.editor, target: cwd, command: expandHomePath(command, home), args };
+    const target = input.remote === undefined ? expandHomePath(input.cwd, home) : input.cwd;
+    return { editor: input.editor, target, command: expandHomePath(command, home), args };
   },
 );
 
