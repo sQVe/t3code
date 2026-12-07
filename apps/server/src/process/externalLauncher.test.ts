@@ -253,6 +253,71 @@ it.effect.skipIf(windowsHost)("opens a custom editor with its command template f
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect.skipIf(windowsHost)(
+  "opens a remote path through the remote command without reading the local disk",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const bin = yield* fs.makeTempDirectoryScoped({ prefix: "t3-remote-editor-" });
+      yield* fs.writeFileString(path.join(bin, "kitty"), "#!/bin/sh\n");
+      yield* fs.chmod(path.join(bin, "kitty"), 0o755);
+      // A local folder at the remote path must not turn the remote file into a folder.
+      const localFolder = yield* fs.makeTempDirectoryScoped({ prefix: "t3-remote-shadow-" });
+      const command = "kitty ssh -t {host} cd {dir} nvim +{line} {path}";
+      const remote = { host: "bullerbyn", username: "sqve", isFile: true };
+      const spawned: ChildProcess.StandardCommand[] = [];
+
+      yield* Effect.gen(function* () {
+        const launcher = yield* ExternalLauncher.ExternalLauncher;
+        yield* launcher.launchCommandTemplate(
+          { editor: "custom:Neovim", cwd: localFolder, remote },
+          command,
+        );
+        yield* launcher.launchCommandTemplate(
+          { editor: "custom:Neovim", cwd: "~/notes/a.md", position: { line: 7 }, remote },
+          command,
+        );
+      }).pipe(
+        Effect.provide(
+          layerTest({
+            platform: "linux",
+            env: { PATH: bin },
+            onSpawn: (command) => spawned.push(command),
+          }),
+        ),
+        Effect.provideService(HostProcess.HomeDirectory, "/home/local"),
+      );
+
+      assert.deepEqual(
+        spawned.map((command) => [command.command, ...command.args]),
+        [
+          [
+            "kitty",
+            "ssh",
+            "-t",
+            "sqve@bullerbyn",
+            "cd",
+            `'${path.dirname(localFolder)}'`,
+            "nvim",
+            `'${localFolder}'`,
+          ],
+          [
+            "kitty",
+            "ssh",
+            "-t",
+            "sqve@bullerbyn",
+            "cd",
+            "~/'notes'",
+            "nvim",
+            "+7",
+            "~/'notes/a.md'",
+          ],
+        ],
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect.skipIf(windowsHost)("reveals a file through a file manager command template", () =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;

@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
+import { ForwardCompatibleOptional, PositiveInt, TrimmedNonEmptyString } from "./baseSchemas.ts";
 
 export const EditorLaunchStyle = Schema.Literals(["direct-path", "goto", "line-column"]);
 export type EditorLaunchStyle = typeof EditorLaunchStyle.Type;
@@ -151,6 +151,10 @@ export const EDITORS = [
 
 const CUSTOM_EDITOR_ID_PREFIX = "custom:";
 const CUSTOM_EDITOR_PLACEHOLDERS: ReadonlySet<string> = new Set(["path", "dir", "line", "column"]);
+const REMOTE_EDITOR_PLACEHOLDERS: ReadonlySet<string> = new Set([
+  ...CUSTOM_EDITOR_PLACEHOLDERS,
+  "host",
+]);
 const PLACEHOLDER_PATTERN = /\{([a-z]+)\}/g;
 
 export const BuiltInEditorId = Schema.Literals(EDITORS.map((e) => e.id));
@@ -200,21 +204,19 @@ export function splitCommandTemplate(template: string): ReadonlyArray<string> | 
 export const commandTemplatePlaceholders = (word: string): ReadonlyArray<string> =>
   Array.from(word.matchAll(PLACEHOLDER_PATTERN), (match) => match[1] ?? "");
 
-const hasOnlyKnownPlaceholders = (words: ReadonlyArray<string>) =>
-  words.every((word) =>
-    commandTemplatePlaceholders(word).every((name) => CUSTOM_EDITOR_PLACEHOLDERS.has(name)),
-  );
+const hasOnlyKnownPlaceholders = (words: ReadonlyArray<string>, known: ReadonlySet<string>) =>
+  words.every((word) => commandTemplatePlaceholders(word).every((name) => known.has(name)));
 
-const isCommandTemplate = Schema.makeFilter(
-  (template: string) => {
-    const words = splitCommandTemplate(template);
-    return words !== undefined && words.length > 0 && hasOnlyKnownPlaceholders(words);
-  },
-  {
-    expected:
-      "a command with closed quotes and only {path}, {dir}, {line} or {column} placeholders",
-  },
-);
+const isTemplateWithPlaceholders = (known: ReadonlySet<string>) =>
+  Schema.makeFilter(
+    (template: string) => {
+      const words = splitCommandTemplate(template);
+      return words !== undefined && words.length > 0 && hasOnlyKnownPlaceholders(words, known);
+    },
+    {
+      expected: `a command with closed quotes and only ${[...known].map((name) => `{${name}}`).join(", ")} placeholders`,
+    },
+  );
 
 // Editor menu icons are cached under a comma-joined list of editor ids.
 const hasNoComma = Schema.makeFilter((label: string) => !label.includes(","), {
@@ -230,12 +232,19 @@ const hasLiteralProgram = Schema.makeFilter(
   { expected: "a command whose first word has no placeholder" },
 );
 
-export const CommandTemplate =
-  TrimmedNonEmptyString.check(isCommandTemplate).check(hasLiteralProgram);
+export const CommandTemplate = TrimmedNonEmptyString.check(
+  isTemplateWithPlaceholders(CUSTOM_EDITOR_PLACEHOLDERS),
+).check(hasLiteralProgram);
+
+/** Runs on the viewing machine for a remote environment; {host} is the SSH destination. */
+export const RemoteCommandTemplate = TrimmedNonEmptyString.check(
+  isTemplateWithPlaceholders(REMOTE_EDITOR_PLACEHOLDERS),
+).check(hasLiteralProgram);
 
 export const CustomEditor = Schema.Struct({
   label: TrimmedNonEmptyString.check(hasNoComma),
   command: CommandTemplate,
+  remoteCommand: ForwardCompatibleOptional(RemoteCommandTemplate),
 });
 export type CustomEditor = typeof CustomEditor.Type;
 
@@ -259,6 +268,23 @@ export const withCustomEditors = (
 export const FileManagerRevealKind = Schema.Literals(["finder", "file-explorer", "files"]);
 export type FileManagerRevealKind = typeof FileManagerRevealKind.Type;
 
+// A leading `-` would make ssh read the destination as an option.
+const isSshName = (pattern: RegExp, expected: string) =>
+  Schema.makeFilter((name: string) => pattern.test(name), { expected });
+
+export const RemoteLaunchTarget = Schema.Struct({
+  host: Schema.String.check(
+    isSshName(/^[A-Za-z0-9_][A-Za-z0-9._:-]*$/, "a host name that does not start with -"),
+  ),
+  username: Schema.optional(
+    Schema.String.check(
+      isSshName(/^[A-Za-z0-9_][A-Za-z0-9._-]*$/, "a user name that does not start with -"),
+    ),
+  ),
+  isFile: Schema.Boolean,
+});
+export type RemoteLaunchTarget = typeof RemoteLaunchTarget.Type;
+
 export const LaunchEditorInput = Schema.Struct({
   /** Untrimmed: file names may start or end with spaces. */
   cwd: Schema.NonEmptyString,
@@ -274,6 +300,8 @@ export const LaunchEditorInput = Schema.Struct({
   projectRoot: Schema.optional(TrimmedNonEmptyString),
   /** Only for file-manager; requires the server's shellRevealInFileManager capability. */
   reveal: Schema.optional(Schema.Boolean),
+  /** Opens `cwd` on this SSH destination through the editor's remote command on this machine. */
+  remote: Schema.optional(RemoteLaunchTarget),
 });
 export type LaunchEditorInput = typeof LaunchEditorInput.Type;
 
