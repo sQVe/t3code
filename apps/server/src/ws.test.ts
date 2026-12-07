@@ -3338,6 +3338,10 @@ it.effect(
                 Effect.as({ worktree: { path: "/repo-worktrees/feature", refName: "feature" } }),
               ),
             removeWorktree: (input) => Effect.sync(() => seen.push(input.projectCommands)),
+            find: () => Effect.succeed(null),
+          }),
+          Layer.mock(StorageCleanup.StorageCleanup)({
+            removalKeepReason: () => Effect.succeed(null),
           }),
           Layer.mock(VcsStatusBroadcaster.VcsStatusBroadcaster)({
             refreshStatus: () => Effect.die("unused"),

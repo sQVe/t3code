@@ -1,9 +1,12 @@
+import { shellSingleQuote } from "@t3tools/ssh/command";
 import {
   commandTemplatePlaceholders,
   customEditorId,
   isCustomEditorId,
   splitCommandTemplate,
   type EditorId,
+  type LaunchEditorInput,
+  type RemoteLaunchTarget,
   type ServerSettings,
 } from "@t3tools/contracts";
 
@@ -12,6 +15,7 @@ export interface CustomEditorTarget {
   readonly dir: string;
   readonly line: string | undefined;
   readonly column: string | undefined;
+  readonly host?: string;
 }
 
 const PLACEHOLDER_PATTERN = /\{([a-z]+)\}/g;
@@ -29,6 +33,7 @@ export function expandCustomEditorCommand(
     ["dir", target.dir],
     ["line", target.line],
     ["column", target.column],
+    ["host", target.host],
   ]);
   const hasValue = (name: string) => values.get(name) !== undefined;
 
@@ -49,4 +54,86 @@ export function configuredEditorCommand(
   }
 
   return editor === "file-manager" ? settings.fileManagerCommand : undefined;
+}
+
+export interface RemoteEditorTarget {
+  readonly path: string;
+  readonly position?: LaunchEditorInput["position"];
+  readonly remote: RemoteLaunchTarget;
+}
+
+const HOME_PREFIX = "~/";
+
+// ssh joins its words and the remote shell parses them again. A leading `~/` stays outside the
+// quotes so that shell still expands it.
+function remoteShellWord(path: string): string {
+  if (path === "~") return path;
+  if (path.startsWith(HOME_PREFIX)) return HOME_PREFIX + shellSingleQuote(path.slice(2));
+  return shellSingleQuote(path);
+}
+
+// Remote paths are POSIX whatever this machine runs.
+function remoteParentFolder(path: string): string {
+  const separator = path.lastIndexOf("/");
+  if (separator === -1) return ".";
+  return separator === 0 ? "/" : path.slice(0, separator);
+}
+
+const optionalString = (value: number | undefined) =>
+  value === undefined ? undefined : String(value);
+
+/** Fills a remote command: paths are quoted for the remote shell and never read from local disk. */
+export function expandRemoteEditorCommand(
+  template: string,
+  target: RemoteEditorTarget,
+): ReadonlyArray<string> {
+  const { remote } = target;
+  const dir = remote.isFile ? remoteParentFolder(target.path) : target.path;
+  const host = remote.username === undefined ? remote.host : `${remote.username}@${remote.host}`;
+
+  return expandCustomEditorCommand(template, {
+    path: remoteShellWord(target.path),
+    dir: remoteShellWord(dir),
+    line: optionalString(target.position?.line),
+    column: optionalString(target.position?.column),
+    host,
+  });
+}
+
+/** The remote command template for an editor, if one is configured. */
+export function configuredRemoteEditorCommand(
+  editor: EditorId,
+  settings: Pick<ServerSettings, "customEditors" | "remoteFileManagerCommand">,
+): string | undefined {
+  if (isCustomEditorId(editor)) {
+    return settings.customEditors.find((custom) => customEditorId(custom) === editor)
+      ?.remoteCommand;
+  }
+
+  return editor === "file-manager" ? settings.remoteFileManagerCommand : undefined;
+}
+
+export type EditorLaunchPlan =
+  | { readonly _tag: "Template"; readonly template: string }
+  | { readonly _tag: "Stock" }
+  | { readonly _tag: "Unknown" }
+  | { readonly _tag: "Unsupported" };
+
+/** How the server opens an editor. A remote open never falls back to a local launch. */
+export function resolveEditorLaunch(
+  input: Pick<LaunchEditorInput, "editor" | "remote">,
+  settings:
+    | Pick<ServerSettings, "customEditors" | "fileManagerCommand" | "remoteFileManagerCommand">
+    | undefined,
+): EditorLaunchPlan {
+  if (input.remote !== undefined) {
+    const template =
+      settings === undefined ? undefined : configuredRemoteEditorCommand(input.editor, settings);
+    return template === undefined ? { _tag: "Unsupported" } : { _tag: "Template", template };
+  }
+
+  const template =
+    settings === undefined ? undefined : configuredEditorCommand(input.editor, settings);
+  if (template !== undefined) return { _tag: "Template", template };
+  return isCustomEditorId(input.editor) ? { _tag: "Unknown" } : { _tag: "Stock" };
 }
