@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { configuredEditorCommand, expandCustomEditorCommand } from "./customEditorCommand.ts";
+import {
+  configuredEditorCommand,
+  configuredRemoteEditorCommand,
+  expandCustomEditorCommand,
+  expandRemoteEditorCommand,
+  resolveEditorLaunch,
+} from "./customEditorCommand.ts";
 
 const fileTarget = {
   path: "/work/my project/src/main.ts",
@@ -68,5 +74,141 @@ describe("configuredEditorCommand", () => {
 
   it("keeps built-in editors on their own launch", () => {
     expect(configuredEditorCommand("vscode", settings)).toBeUndefined();
+  });
+});
+
+describe("expandRemoteEditorCommand", () => {
+  const remoteFile = {
+    path: "/work/a b;rm -rf ~/it's.ts",
+    position: { line: 12, column: 4 },
+    remote: { host: "bullerbyn", username: "sqve", isFile: true },
+  };
+
+  it("quotes the path once for the remote shell and fills the ssh destination", () => {
+    expect(
+      expandRemoteEditorCommand("kitty ssh -t {host} nvim +{line} {path}", remoteFile),
+    ).toEqual([
+      "kitty",
+      "ssh",
+      "-t",
+      "sqve@bullerbyn",
+      "nvim",
+      "+12",
+      `'/work/a b;rm -rf ~/it'\\''s.ts'`,
+    ]);
+  });
+
+  it("uses the bare host when the route has no user name", () => {
+    expect(
+      expandRemoteEditorCommand("ssh {host} nvim {path}", {
+        ...remoteFile,
+        remote: { host: "bullerbyn", isFile: true },
+      }).slice(0, 2),
+    ).toEqual(["ssh", "bullerbyn"]);
+  });
+
+  it("fills {dir} with the parent folder of a file", () => {
+    expect(
+      expandRemoteEditorCommand("ssh {host} cd {dir}", {
+        path: "/work/my project/a.ts",
+        remote: { host: "bullerbyn", isFile: true },
+      }).at(-1),
+    ).toBe("'/work/my project'");
+  });
+
+  it("fills {dir} with the folder itself for a folder", () => {
+    expect(
+      expandRemoteEditorCommand("ssh {host} yazi {dir}", {
+        path: "/work/my project",
+        remote: { host: "bullerbyn", isFile: false },
+      }).at(-1),
+    ).toBe("'/work/my project'");
+  });
+
+  it("leaves a leading ~/ for the remote shell to expand", () => {
+    expect(
+      expandRemoteEditorCommand("ssh {host} nvim {path}", {
+        path: "~/notes/a b.md",
+        remote: { host: "bullerbyn", isFile: true },
+      }).at(-1),
+    ).toBe("~/'notes/a b.md'");
+  });
+
+  it("keeps a position-like suffix in the file name and drops unknown positions", () => {
+    expect(
+      expandRemoteEditorCommand("ssh {host} nvim +{line} {path}", {
+        path: "/work/report:12",
+        remote: { host: "bullerbyn", isFile: true },
+      }),
+    ).toEqual(["ssh", "bullerbyn", "nvim", "'/work/report:12'"]);
+  });
+});
+
+describe("configuredRemoteEditorCommand", () => {
+  const settings = {
+    customEditors: [
+      { label: "Neovim", command: "kitty nvim {path}", remoteCommand: "ssh {host} nvim {path}" },
+      { label: "Helix", command: "kitty hx {path}" },
+    ],
+    remoteFileManagerCommand: "ssh {host} yazi {path}",
+  };
+
+  it("returns the remote command of a configured custom editor", () => {
+    expect(configuredRemoteEditorCommand("custom:Neovim", settings)).toBe("ssh {host} nvim {path}");
+  });
+
+  it("returns nothing for a custom editor without a remote command", () => {
+    expect(configuredRemoteEditorCommand("custom:Helix", settings)).toBeUndefined();
+  });
+
+  it("returns the remote file manager command only when configured", () => {
+    expect(configuredRemoteEditorCommand("file-manager", settings)).toBe("ssh {host} yazi {path}");
+    expect(
+      configuredRemoteEditorCommand("file-manager", {
+        customEditors: [],
+        remoteFileManagerCommand: undefined,
+      }),
+    ).toBeUndefined();
+  });
+
+  it("returns nothing for a built-in editor", () => {
+    expect(configuredRemoteEditorCommand("vscode", settings)).toBeUndefined();
+  });
+});
+
+describe("resolveEditorLaunch", () => {
+  const settings = {
+    customEditors: [
+      { label: "Neovim", command: "kitty nvim {path}", remoteCommand: "ssh {host} nvim {path}" },
+      { label: "Helix", command: "kitty hx {path}" },
+    ],
+    fileManagerCommand: undefined,
+    remoteFileManagerCommand: undefined,
+  };
+  const remote = { host: "bullerbyn", isFile: true };
+
+  it("uses the local command, then the stock launch, for a local open", () => {
+    expect(resolveEditorLaunch({ editor: "custom:Neovim" }, settings)).toEqual({
+      _tag: "Template",
+      template: "kitty nvim {path}",
+    });
+    expect(resolveEditorLaunch({ editor: "file-manager" }, settings)).toEqual({ _tag: "Stock" });
+    expect(resolveEditorLaunch({ editor: "custom:Gone" }, settings)).toEqual({ _tag: "Unknown" });
+  });
+
+  it("uses the remote command for a remote open", () => {
+    expect(resolveEditorLaunch({ editor: "custom:Neovim", remote }, settings)).toEqual({
+      _tag: "Template",
+      template: "ssh {host} nvim {path}",
+    });
+  });
+
+  it("never falls back to a local launch for a remote open", () => {
+    for (const editor of ["custom:Helix", "file-manager", "vscode", "custom:Gone"] as const) {
+      expect(resolveEditorLaunch({ editor, remote }, settings)).toEqual({ _tag: "Unsupported" });
+    }
+    expect(resolveEditorLaunch({ editor: "custom:Neovim", remote }, undefined)).toEqual({
+      _tag: "Unsupported",
+    });
   });
 });

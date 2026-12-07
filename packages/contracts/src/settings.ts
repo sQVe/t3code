@@ -29,7 +29,7 @@ import { UsageModelFilter } from "./usage.ts";
 import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
 import { containsSecretReference, SettingsSecretValue } from "./settingsSecretValue.ts";
 import { EnvironmentMachineKind, ThreadEnvMode, WorktreeSubmodules } from "./environment.ts";
-import { CommandTemplate, CustomEditor } from "./editor.ts";
+import { CommandTemplate, CustomEditor, RemoteCommandTemplate } from "./editor.ts";
 import { KeybindingShortcut } from "./keybindings.ts";
 import {
   CustomModelSetting,
@@ -1502,6 +1502,8 @@ export const ServerSettings = Schema.Struct({
   ),
   /** Replaces the system file manager for "File Manager" and reveal; edit in settings.json. */
   fileManagerCommand: ForwardCompatibleOptional(CommandTemplate),
+  /** Replaces "File Manager" for remote environments; runs on this machine with {host}. */
+  remoteFileManagerCommand: ForwardCompatibleOptional(RemoteCommandTemplate),
   projectScriptOverrides: Schema.Record(ProjectId, Schema.NullOr(Schema.Array(ProjectScript))).pipe(
     Schema.withDecodingDefault(Effect.succeed({})),
   ),
