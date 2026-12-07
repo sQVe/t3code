@@ -8,7 +8,12 @@ import { buildRemoteOpenUrl, EnvironmentId } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
-import { remoteFallbackEditors, resolveRemoteOpenState } from "./remoteOpen";
+import {
+  planRemoteEditorOpen,
+  remoteEditorIds,
+  remoteFallbackEditors,
+  resolveRemoteOpenState,
+} from "./remoteOpen";
 
 const environmentId = EnvironmentId.make("environment-1");
 
@@ -174,5 +179,88 @@ describe("buildRemoteOpenUrl", () => {
         `${editor}, isFile=${isFile}`,
       ).toBe(expected);
     }
+  });
+});
+
+describe("remoteEditorIds", () => {
+  const localSettings = {
+    customEditors: [
+      {
+        label: "Neovim",
+        command: "kitty nvim {path}",
+        remoteCommand: "kitty ssh -t {host} nvim {path}",
+      },
+      { label: "Helix", command: "kitty hx {path}" },
+    ],
+    remoteFileManagerCommand: "kitty ssh -t {host} yazi {path}",
+  };
+
+  it("adds local custom editors that have a remote command and the remote file manager", () => {
+    expect(remoteEditorIds(["vscode", "zed"], localSettings)).toEqual([
+      "vscode",
+      "zed",
+      "custom:Neovim",
+      "file-manager",
+    ]);
+  });
+
+  it("keeps only URL editors without local settings or remote commands", () => {
+    expect(remoteEditorIds(["vscode"], null)).toEqual(["vscode"]);
+    expect(
+      remoteEditorIds(["vscode"], { customEditors: [], remoteFileManagerCommand: undefined }),
+    ).toEqual(["vscode"]);
+  });
+});
+
+describe("planRemoteEditorOpen", () => {
+  const host = { kind: "ssh-alias", host: "bullerbyn", username: "sqve" } as const;
+  const file = { path: "/work/a b.ts", isFile: true, position: { line: 12, column: 4 } };
+
+  it("launches a custom editor on this machine with the remote target and position", () => {
+    expect(planRemoteEditorOpen("custom:Neovim", host, file)).toEqual({
+      _tag: "Launch",
+      input: {
+        cwd: "/work/a b.ts",
+        editor: "custom:Neovim",
+        position: { line: 12, column: 4 },
+        remote: { host: "bullerbyn", username: "sqve", isFile: true },
+      },
+    });
+  });
+
+  it("launches the file manager on this machine for a folder", () => {
+    expect(
+      planRemoteEditorOpen(
+        "file-manager",
+        { kind: "tailscale", host: "sol.ts.net" },
+        {
+          path: "/work",
+          isFile: false,
+        },
+      ),
+    ).toEqual({
+      _tag: "Launch",
+      input: {
+        cwd: "/work",
+        editor: "file-manager",
+        remote: { host: "sol.ts.net", isFile: false },
+      },
+    });
+  });
+
+  it("opens a built-in editor through its remote URL", () => {
+    expect(planRemoteEditorOpen("vscode", host, file)).toEqual({
+      _tag: "Url",
+      url: buildRemoteOpenUrl({
+        editor: "vscode",
+        ...host,
+        absolutePath: "/work/a b.ts",
+        isFile: true,
+      }),
+    });
+  });
+
+  it("returns nothing for an editor with no remote route", () => {
+    expect(planRemoteEditorOpen("trae", host, file)).toBeUndefined();
   });
 });
