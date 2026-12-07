@@ -66,7 +66,6 @@ import {
   type EditorId,
   type ExecutionEnvironmentCapabilities,
   type FileManagerRevealKind,
-  isCustomEditorId,
   type LaunchEditorInput,
   withCustomEditors,
   type OrchestrationV2Command,
@@ -162,7 +161,7 @@ import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
-import { configuredEditorCommand } from "./process/customEditorCommand.ts";
+import { resolveEditorLaunch } from "./process/customEditorCommand.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as CommandOutputHub from "./orchestration-v2/CommandOutputHub.ts";
@@ -3472,18 +3471,25 @@ const layerWsRpc = (
         const serverSettings = yield* ServerSettings.ServerSettingsService;
         const launchEditor = (input: LaunchEditorInput) =>
           serverSettings.getSettings.pipe(
-            Effect.map((settings) => configuredEditorCommand(input.editor, settings)),
-            Effect.orElseSucceed(() => undefined),
-            Effect.flatMap((template) => {
-              if (template !== undefined) {
-                return externalLauncher.launchCommandTemplate(input, template);
+            Effect.map((settings) => resolveEditorLaunch(input, settings)),
+            Effect.orElseSucceed(() => resolveEditorLaunch(input, undefined)),
+            Effect.flatMap((plan) => {
+              switch (plan._tag) {
+                case "Template":
+                  return externalLauncher.launchCommandTemplate(input, plan.template);
+                case "Unknown":
+                  return Effect.fail(
+                    new ExternalLauncher.ExternalLauncherUnknownEditorError({ editor: input.editor }),
+                  );
+                case "Unsupported":
+                  return Effect.fail(
+                    new ExternalLauncher.ExternalLauncherUnsupportedEditorError({
+                      editor: input.editor,
+                    }),
+                  );
+                case "Stock":
+                  return externalLauncher.launchEditor(input);
               }
-              if (isCustomEditorId(input.editor)) {
-                return Effect.fail(
-                  new ExternalLauncher.ExternalLauncherUnknownEditorError({ editor: input.editor }),
-                );
-              }
-              return externalLauncher.launchEditor(input);
             }),
           );
         const peerLinks = yield* PeerLinks.PeerLinks;
@@ -3497,34 +3503,33 @@ const layerWsRpc = (
         const taskFolders = yield* TaskFolders.TaskFolders;
 
         // A task folder's own checks decide for its root and project folder.
-        const requireWorktreeRemovable = (input: {
+        const requireWorktreeRemovable = Effect.fn("ws.requireWorktreeRemovable")(function* (input: {
           readonly cwd: string;
           readonly path: string;
           readonly force?: boolean | undefined;
-        }) =>
-          Effect.gen(function* () {
-            const target = path.resolve(input.cwd, input.path);
-            const taskFolder = yield* taskFolders.find(target);
-            const isTaskFolderEntry =
-              taskFolder !== null &&
-              (target === taskFolder.root || target === taskFolder.projectPath);
-            if (isTaskFolderEntry) return;
-            const reason = yield* storageCleanup
-              .removalKeepReason({ cwd: input.cwd, path: input.path, force: input.force === true })
-              .pipe(
-                Effect.catch((cause) =>
-                  Effect.succeed(`Could not be inspected (${String(cause.message ?? cause)}).`),
-                ),
-              );
-            if (reason === null) return;
-            return yield* new GitCommandError({
-              operation: "StorageCleanup.removalKeepReason",
-              command: "git worktree remove",
-              cwd: input.path,
-              reason: "worktree_kept",
-              detail: reason,
-            });
+        }) {
+          const pathService = yield* Path.Path;
+          const target = pathService.resolve(input.cwd, input.path);
+          const taskFolder = yield* taskFolders.find(target);
+          const isTaskFolderEntry =
+            taskFolder !== null && (target === taskFolder.root || target === taskFolder.projectPath);
+          if (isTaskFolderEntry) return;
+          const reason = yield* storageCleanup
+            .removalKeepReason({ cwd: input.cwd, path: input.path, force: input.force === true })
+            .pipe(
+              Effect.catch((cause) =>
+                Effect.succeed(`Could not be inspected (${String(cause.message ?? cause)}).`),
+              ),
+            );
+          if (reason === null) return;
+          return yield* new GitCommandError({
+            operation: "StorageCleanup.removalKeepReason",
+            command: "git worktree remove",
+            cwd: input.path,
+            reason: "worktree_kept",
+            detail: reason,
           });
+        });
 
         const layoutCommandApprovalWrites =
           yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;
