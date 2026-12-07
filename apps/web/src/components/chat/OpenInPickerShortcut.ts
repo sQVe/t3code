@@ -1,5 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
-import { buildRemoteOpenUrl, type EditorId } from "@t3tools/contracts/editor";
+import type { EditorId } from "@t3tools/contracts/editor";
 import type { ResolvedKeybindingsConfig } from "@t3tools/contracts/keybindings";
 import { useMessages, msg } from "gt-react";
 import { useEffect } from "react";
@@ -10,7 +10,7 @@ import { isOpenFavoriteEditorShortcut } from "../../keybindings";
 
 import { announce } from "../../lib/announce";
 import { useOwnerWindow } from "../../lib/ownerWindow";
-import { openRemoteEditorUrl, useRemoteCapableEditors, useRemoteOpenState } from "../../remoteOpen";
+import { useRemoteCapableEditors, useRemoteEditorOpen, useRemoteOpenState } from "../../remoteOpen";
 import { registerCommands } from "../../shortcuts/dispatcher";
 import { shellEnvironment } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -59,9 +59,13 @@ export function useOpenFavoriteEditorShortcut({
   const openInEditorMutation = useAtomCommand(shellEnvironment.openInEditor, "open in editor");
   const remote = useRemoteOpenState(environmentId);
   const remoteCapableEditors = useRemoteCapableEditors();
+  const remoteEditorOpen = useRemoteEditorOpen(environmentId);
+  const openRemoteEditor = remoteEditorOpen?.open ?? null;
   // Matches the picker: remote editors run on the viewing machine.
   const [preferredEditor] = usePreferredEditor(
-    remote.mode === "local-exec" ? availableEditors : remoteCapableEditors,
+    remote.mode === "local-exec"
+      ? availableEditors
+      : (remoteEditorOpen?.editors ?? remoteCapableEditors),
   );
   // Each chat opens its own checkout, so it hears the chord in the window that shows it only.
   const view = useOwnerWindow();
@@ -80,16 +84,12 @@ export function useOpenFavoriteEditorShortcut({
 
       event.preventDefault();
       const label = editorLabelForPlatform(preferredEditor, navigator.platform, m);
-      if (remote.mode === "remote-links") {
-        const url = buildRemoteOpenUrl({
-          editor: preferredEditor,
-          ...remote.host,
-          absolutePath: openInCwd,
-        });
-        if (url === undefined) return;
-        void openRemoteEditorUrl(url).then((opened) => {
-          if (opened) announce(m(msg`Opened in ${{ editor: label }}`));
-        });
+      if (openRemoteEditor !== null) {
+        void openRemoteEditor(preferredEditor, { path: openInCwd, isFile: false }).then(
+          (opened) => {
+            if (opened) announce(m(msg`Opened in ${{ editor: label }}`));
+          },
+        );
         return;
       }
       void openInEditorMutation({
@@ -115,5 +115,6 @@ export function useOpenFavoriteEditorShortcut({
     openInEditorMutation,
     preferredEditor,
     remote,
+    openRemoteEditor,
   ]);
 }
