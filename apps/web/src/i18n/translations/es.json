@@ -23423,5 +23423,11 @@
   "020d18c320e5dd3f": "Bajar",
   "f706aecb14cff5d5": ["Entrada: ", ["tokens"], ", ", ["cached"], " en caché"],
   "4dfea773d58f15a8": ["Entrada: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Salida: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Salida: ", ["tokens"]],
+  "0c5e00dd295837c9": "Destino SSH…",
+  "c3287649d194686e": "usuario@host",
+  "d983933c3a9c9982": "Destino SSH",
+  "f126cc0fc427d007": "Los editores, terminales y gestores de archivos de este dispositivo abren los archivos de este entorno por SSH en este destino. Déjalo vacío para usar la dirección que anuncia el entorno.",
+  "431eab959a9a3c95": "Destino",
+  "3cf71a5d1f655db5": "Usa un host o usuario@host. Ninguna parte puede empezar con un guion."
 }

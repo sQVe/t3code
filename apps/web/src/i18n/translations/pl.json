@@ -25069,5 +25069,11 @@
   "020d18c320e5dd3f": "Przenieś niżej",
   "f706aecb14cff5d5": ["Wejście: ", ["tokens"], ", ", ["cached"], " z pamięci podręcznej"],
   "4dfea773d58f15a8": ["Wejście: ", ["tokens"]],
-  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]]
+  "a9de1f058a7e1f55": ["Wyjście: ", ["tokens"]],
+  "0c5e00dd295837c9": "Cel SSH…",
+  "c3287649d194686e": "użytkownik@host",
+  "d983933c3a9c9982": "Cel SSH",
+  "f126cc0fc427d007": "Edytory, terminale i menedżery plików na tym urządzeniu otwierają pliki tego środowiska przez SSH pod tym adresem. Zostaw puste, aby użyć adresu, który podaje środowisko.",
+  "431eab959a9a3c95": "Cel",
+  "3cf71a5d1f655db5": "Podaj host lub użytkownik@host. Żadna część nie może zaczynać się od myślnika."
 }
