@@ -23782,5 +23782,11 @@
   "db7510b9fd01d062": "Substituições",
   "4b0d04596075e4c8": "Todos os repositórios usam a conta padrão. Adicione uma substituição para usar outro login em um proprietário ou repositório.",
   "1c62629150f90c20": "Todos os repositórios deste proprietário",
-  "d474542c17ada902": "Adicionar substituição"
+  "d474542c17ada902": "Adicionar substituição",
+  "0c5e00dd295837c9": "Destino SSH…",
+  "c3287649d194686e": "usuario@host",
+  "d983933c3a9c9982": "Destino SSH",
+  "f126cc0fc427d007": "Editores, terminais e gerenciadores de arquivos neste dispositivo abrem os arquivos deste ambiente por SSH neste destino. Deixe vazio para usar o endereço que o ambiente anuncia.",
+  "431eab959a9a3c95": "Destino",
+  "3cf71a5d1f655db5": "Use um host ou usuario@host. Nenhuma parte pode começar com hífen."
 }

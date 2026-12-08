@@ -23844,5 +23844,11 @@
   "db7510b9fd01d062": "Überschreibungen",
   "4b0d04596075e4c8": "Jedes Repository verwendet das Standardkonto. Füge eine Überschreibung hinzu, um für einen Besitzer oder ein Repository eine andere Anmeldung zu verwenden.",
   "1c62629150f90c20": "Alle Repositorys dieses Besitzers",
-  "d474542c17ada902": "Überschreibung hinzufügen"
+  "d474542c17ada902": "Überschreibung hinzufügen",
+  "0c5e00dd295837c9": "SSH-Ziel…",
+  "c3287649d194686e": "benutzer@host",
+  "d983933c3a9c9982": "SSH-Ziel",
+  "f126cc0fc427d007": "Editoren, Terminals und Dateimanager auf diesem Gerät öffnen die Dateien dieser Umgebung per SSH über dieses Ziel. Leer lassen, um die Adresse zu verwenden, die die Umgebung angibt.",
+  "431eab959a9a3c95": "Ziel",
+  "3cf71a5d1f655db5": "Gib einen Host oder benutzer@host ein. Kein Teil darf mit einem Bindestrich beginnen."
 }

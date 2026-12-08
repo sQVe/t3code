@@ -24,6 +24,7 @@ import { browserClientOs, type BrowserIdentity } from "~/connection/clientMetada
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isLoopbackHostname } from "~/environments/primary/target";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
+import { useClientSettings } from "~/hooks/useSettings";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { environmentPresentations } from "~/state/presentation";
 import { hostEnvironmentIdAtom, localEnvironmentIdAtom } from "~/state/primaryEnvironment";
@@ -75,6 +76,14 @@ function firstSshTarget(routes: ReadonlyArray<ConnectionRoute>) {
   return null;
 }
 
+/** An explicit username wins over the one in `user@host`. */
+function sshAliasHost(destination: string, username: string | null): RemoteOpenHost {
+  const userSeparator = destination.lastIndexOf("@");
+  const host = userSeparator === -1 ? destination : destination.slice(userSeparator + 1);
+  const login = username ?? (userSeparator === -1 ? null : destination.slice(0, userSeparator));
+  return { kind: "ssh-alias", host, ...(login === null ? {} : { username: login }) };
+}
+
 export function resolveRemoteOpenState(input: {
   readonly target: ConnectionTarget | null;
   /** The environment's saved routes, preferred route first. */
@@ -82,6 +91,8 @@ export function resolveRemoteOpenState(input: {
   readonly remoteOpenTargets: ReadonlyArray<RemoteOpenTarget> | undefined;
   readonly isDesktopRenderer: boolean;
   readonly hostEnvironmentId: string | null;
+  /** This device's saved SSH destination for the environment, such as `user@host`. */
+  readonly sshDestination?: string;
 }): RemoteOpenState {
   const { target } = input;
   if (target === null || target.environmentId === input.hostEnvironmentId) {
@@ -100,20 +111,14 @@ export function resolveRemoteOpenState(input: {
     return LOCAL_EXEC;
   }
 
+  if (input.sshDestination !== undefined) {
+    return { mode: "remote-links", host: sshAliasHost(input.sshDestination, null) };
+  }
   const sshTarget = firstSshTarget(input.routes);
   if (sshTarget !== null) {
-    const { alias } = sshTarget;
-    const userSeparator = alias.lastIndexOf("@");
-    const host = userSeparator === -1 ? alias : alias.slice(userSeparator + 1);
-    const username =
-      sshTarget.username?.trim() || (userSeparator === -1 ? null : alias.slice(0, userSeparator));
     return {
       mode: "remote-links",
-      host: {
-        kind: "ssh-alias",
-        host,
-        ...(username === null ? {} : { username }),
-      },
+      host: sshAliasHost(sshTarget.alias, sshTarget.username?.trim() || null),
     };
   }
   const advertised = input.remoteOpenTargets?.[0];
@@ -135,36 +140,44 @@ function remoteOpenStatesEqual(previous: RemoteOpenState, next: RemoteOpenState)
 
 // Config pushes recreate presentations; preserve equal resolutions to avoid re-rendering file links.
 const remoteOpenResolutionAtom = Atom.family((environmentId: EnvironmentId) =>
-  Atom.make((get): RemoteOpenResolution => {
-    const presentation = get(environmentPresentations.presentationAtom(environmentId));
-    const entry = presentation?.entry ?? null;
-    if (entry === null) {
-      return UNRESOLVED_REMOTE_OPEN;
-    }
-    const next: RemoteOpenResolution = {
-      state: resolveRemoteOpenState({
-        target: entry.target,
-        routes: connectionRoutes(entry),
-        remoteOpenTargets: presentation?.serverConfig?.remoteOpenTargets,
-        isDesktopRenderer: window.desktopBridge !== undefined,
-        hostEnvironmentId: get(hostEnvironmentIdAtom),
-      }),
-      isResolved: true,
-    };
-    const previous = Option.getOrNull(get.self<RemoteOpenResolution>());
-    return previous !== null &&
-      previous.isResolved &&
-      remoteOpenStatesEqual(previous.state, next.state)
-      ? previous
-      : next;
-  }).pipe(Atom.withLabel(`remote-open-resolution:${environmentId}`)),
+  Atom.family((sshDestination: string | undefined) =>
+    Atom.make((get): RemoteOpenResolution => {
+      const presentation = get(environmentPresentations.presentationAtom(environmentId));
+      const entry = presentation?.entry ?? null;
+      if (entry === null) {
+        return UNRESOLVED_REMOTE_OPEN;
+      }
+      const next: RemoteOpenResolution = {
+        state: resolveRemoteOpenState({
+          target: entry.target,
+          routes: connectionRoutes(entry),
+          remoteOpenTargets: presentation?.serverConfig?.remoteOpenTargets,
+          isDesktopRenderer: window.desktopBridge !== undefined,
+          hostEnvironmentId: get(hostEnvironmentIdAtom),
+          ...(sshDestination === undefined ? {} : { sshDestination }),
+        }),
+        isResolved: true,
+      };
+      const previous = Option.getOrNull(get.self<RemoteOpenResolution>());
+      return previous !== null &&
+        previous.isResolved &&
+        remoteOpenStatesEqual(previous.state, next.state)
+        ? previous
+        : next;
+    }).pipe(Atom.withLabel(`remote-open-resolution:${environmentId}`)),
+  ),
 );
 
 const UNRESOLVED_REMOTE_OPEN_ATOM = Atom.make(UNRESOLVED_REMOTE_OPEN);
 
 export function useRemoteOpenResolution(environmentId: EnvironmentId | null): RemoteOpenResolution {
+  const sshDestination = useClientSettings((settings) =>
+    environmentId === null ? undefined : settings.remoteOpenSshDestinations[environmentId],
+  );
   return useAtomValue(
-    environmentId === null ? UNRESOLVED_REMOTE_OPEN_ATOM : remoteOpenResolutionAtom(environmentId),
+    environmentId === null
+      ? UNRESOLVED_REMOTE_OPEN_ATOM
+      : remoteOpenResolutionAtom(environmentId)(sshDestination),
   );
 }
 

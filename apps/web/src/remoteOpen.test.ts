@@ -121,6 +121,48 @@ describe("resolveRemoteOpenState", () => {
     );
   });
 
+  it("opens through the saved SSH destination instead of the advertised mDNS name", () => {
+    expect(
+      resolveRemoteOpenState({
+        target: new RelayConnectionTarget({ environmentId, label: "bullerbyn" }),
+        routes: [],
+        isDesktopRenderer: true,
+        remoteOpenTargets: [{ kind: "mdns", host: "bullerbyn.local", username: "server-user" }],
+        hostEnvironmentId: null,
+        sshDestination: "sqve@bullerbyn",
+      }),
+    ).toEqual({
+      mode: "remote-links",
+      host: { kind: "ssh-alias", host: "bullerbyn", username: "sqve" },
+    });
+  });
+
+  it("opens through the saved SSH destination instead of a saved SSH route", () => {
+    expect(
+      resolveRemoteOpenState({
+        target: new SshConnectionTarget({ environmentId, label: "sol", connectionId: "ssh-1" }),
+        routes: [sshRoute({ alias: "admin-user@sol", username: null })],
+        isDesktopRenderer: true,
+        remoteOpenTargets: TAILSCALE_TARGETS,
+        hostEnvironmentId: null,
+        sshDestination: "sol-jump",
+      }),
+    ).toEqual({ mode: "remote-links", host: { kind: "ssh-alias", host: "sol-jump" } });
+  });
+
+  it("keeps a local environment local even with a saved SSH destination", () => {
+    expect(
+      resolveRemoteOpenState({
+        target: primaryTarget("http://127.0.0.1:8000"),
+        routes: [],
+        isDesktopRenderer: false,
+        remoteOpenTargets: TAILSCALE_TARGETS,
+        hostEnvironmentId: null,
+        sshDestination: "sqve@bullerbyn",
+      }),
+    ).toEqual({ mode: "local-exec" });
+  });
+
   it("reports unavailable when a remote environment advertises no hosts", () => {
     for (const remoteOpenTargets of [[], undefined] as const) {
       expect(

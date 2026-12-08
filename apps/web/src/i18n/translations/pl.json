@@ -25476,5 +25476,11 @@
   "db7510b9fd01d062": "Nadpisania",
   "4b0d04596075e4c8": "Każde repozytorium używa konta domyślnego. Dodaj nadpisanie, aby użyć innego loginu dla właściciela lub repozytorium.",
   "1c62629150f90c20": "Wszystkie repozytoria tego właściciela",
-  "d474542c17ada902": "Dodaj nadpisanie"
+  "d474542c17ada902": "Dodaj nadpisanie",
+  "0c5e00dd295837c9": "Cel SSH…",
+  "c3287649d194686e": "użytkownik@host",
+  "d983933c3a9c9982": "Cel SSH",
+  "f126cc0fc427d007": "Edytory, terminale i menedżery plików na tym urządzeniu otwierają pliki tego środowiska przez SSH pod tym adresem. Zostaw puste, aby użyć adresu, który podaje środowisko.",
+  "431eab959a9a3c95": "Cel",
+  "3cf71a5d1f655db5": "Podaj host lub użytkownik@host. Żadna część nie może zaczynać się od myślnika."
 }

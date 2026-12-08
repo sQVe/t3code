@@ -23881,5 +23881,11 @@
   "db7510b9fd01d062": "Remplacements",
   "4b0d04596075e4c8": "Chaque dépôt utilise le compte par défaut. Ajoutez un remplacement pour utiliser un autre identifiant pour un propriétaire ou un dépôt.",
   "1c62629150f90c20": "Tous les dépôts de ce propriétaire",
-  "d474542c17ada902": "Ajouter un remplacement"
+  "d474542c17ada902": "Ajouter un remplacement",
+  "0c5e00dd295837c9": "Destination SSH…",
+  "c3287649d194686e": "utilisateur@hôte",
+  "d983933c3a9c9982": "Destination SSH",
+  "f126cc0fc427d007": "Les éditeurs, terminaux et gestionnaires de fichiers de cet appareil ouvrent les fichiers de cet environnement en SSH à cette destination. Laissez vide pour utiliser l'adresse annoncée par l'environnement.",
+  "431eab959a9a3c95": "Destination",
+  "3cf71a5d1f655db5": "Utilisez un hôte ou utilisateur@hôte. Aucune partie ne peut commencer par un tiret."
 }
