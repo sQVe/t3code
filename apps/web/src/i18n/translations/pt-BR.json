@@ -22752,5 +22752,11 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"]
+  "4ffc7bec32e0b867": ["Itens de navegação: ", ["enabled"], " de ", ["total"], " ativados"],
+  "0c5e00dd295837c9": "Destino SSH…",
+  "c3287649d194686e": "usuario@host",
+  "d983933c3a9c9982": "Destino SSH",
+  "f126cc0fc427d007": "Editores, terminais e gerenciadores de arquivos neste dispositivo abrem os arquivos deste ambiente por SSH neste destino. Deixe vazio para usar o endereço que o ambiente anuncia.",
+  "431eab959a9a3c95": "Destino",
+  "3cf71a5d1f655db5": "Use um host ou usuario@host. Nenhuma parte pode começar com hífen."
 }

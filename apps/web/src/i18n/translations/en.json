@@ -22444,5 +22444,11 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"]
+  "4ffc7bec32e0b867": ["Navigation entries: ", ["enabled"], " of ", ["total"], " on"],
+  "0c5e00dd295837c9": "SSH destination…",
+  "c3287649d194686e": "user@host",
+  "d983933c3a9c9982": "SSH destination",
+  "f126cc0fc427d007": "Editors, terminals and file managers on this device open this environment's files over SSH at this destination. Leave it empty to use the address the environment advertises.",
+  "431eab959a9a3c95": "Destination",
+  "3cf71a5d1f655db5": "Use a host or user@host. Neither part may start with a dash."
 }

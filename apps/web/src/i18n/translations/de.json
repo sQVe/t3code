@@ -22804,5 +22804,11 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"]
+  "4ffc7bec32e0b867": ["Navigationseinträge: ", ["enabled"], " von ", ["total"], " an"],
+  "0c5e00dd295837c9": "SSH-Ziel…",
+  "c3287649d194686e": "benutzer@host",
+  "d983933c3a9c9982": "SSH-Ziel",
+  "f126cc0fc427d007": "Editoren, Terminals und Dateimanager auf diesem Gerät öffnen die Dateien dieser Umgebung per SSH über dieses Ziel. Leer lassen, um die Adresse zu verwenden, die die Umgebung angibt.",
+  "431eab959a9a3c95": "Ziel",
+  "3cf71a5d1f655db5": "Gib einen Host oder benutzer@host ein. Kein Teil darf mit einem Bindestrich beginnen."
 }

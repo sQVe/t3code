@@ -22847,5 +22847,11 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"]
+  "4ffc7bec32e0b867": ["Éléments de navigation : ", ["enabled"], " sur ", ["total"], " activés"],
+  "0c5e00dd295837c9": "Destination SSH…",
+  "c3287649d194686e": "utilisateur@hôte",
+  "d983933c3a9c9982": "Destination SSH",
+  "f126cc0fc427d007": "Les éditeurs, terminaux et gestionnaires de fichiers de cet appareil ouvrent les fichiers de cet environnement en SSH à cette destination. Laissez vide pour utiliser l'adresse annoncée par l'environnement.",
+  "431eab959a9a3c95": "Destination",
+  "3cf71a5d1f655db5": "Utilisez un hôte ou utilisateur@hôte. Aucune partie ne peut commencer par un tiret."
 }

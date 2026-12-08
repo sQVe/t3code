@@ -22589,5 +22589,11 @@
       }
     ]
   ],
-  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"]
+  "4ffc7bec32e0b867": ["Navigeringsposter: ", ["enabled"], " av ", ["total"], " på"],
+  "0c5e00dd295837c9": "SSH-mål…",
+  "c3287649d194686e": "användare@värd",
+  "d983933c3a9c9982": "SSH-mål",
+  "f126cc0fc427d007": "Redigerare, terminaler och filhanterare på den här enheten öppnar miljöns filer över SSH på det här målet. Lämna tomt för att använda adressen som miljön anger.",
+  "431eab959a9a3c95": "Mål",
+  "3cf71a5d1f655db5": "Ange en värd eller användare@värd. Ingen del får börja med ett bindestreck."
 }
