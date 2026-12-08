@@ -8,6 +8,7 @@ import {
   PinIcon,
   PinOffIcon,
   RouteIcon,
+  TerminalIcon,
 } from "lucide-react";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useEffectEvent, useState } from "react";
@@ -38,6 +39,7 @@ import { useSearchableSetting } from "./settingsSearch";
 import { EnvironmentIconMenu } from "./EnvironmentIconPicker";
 import { EnvironmentRoutesList } from "./EnvironmentRoutesList";
 import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
+import { SshDestinationDialog } from "./SshDestinationDialog";
 import {
   ConnectionDiagnosisPanel,
   ConnectionDiagnosisSummary,
@@ -175,6 +177,7 @@ export function SavedBackendListRow({
   const [permissionsOpen, setPermissionsOpen] = useState(false);
   const [diagnosisOpen, setDiagnosisOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
+  const [sshDestinationOpen, setSshDestinationOpen] = useState(false);
   const environmentId = environment.environmentId;
   const unsupported = environment.connection.phase === "unsupported";
   const blocked = unsupported && !hasSavedBearerRoute(environment.entry);
@@ -506,6 +509,10 @@ export function SavedBackendListRow({
             <PencilIcon />
             <T>Rename…</T>
           </MenuItem>
+          <MenuItem onClick={() => setSshDestinationOpen(true)}>
+            <TerminalIcon />
+            <T>SSH destination…</T>
+          </MenuItem>
           <MenuItem onClick={() => setRoutesOpen((open) => !open)}>
             <RouteIcon />
             {routesOpen ? gt`Hide routes` : gt`Routes`}
@@ -534,6 +541,11 @@ export function SavedBackendListRow({
           label: environment.label,
           serverConfig: isConnected ? environment.serverConfig : null,
         }}
+      />
+      <SshDestinationDialog
+        open={sshDestinationOpen}
+        onOpenChange={setSshDestinationOpen}
+        environmentId={environmentId}
       />
     </EnvironmentRow>
   );

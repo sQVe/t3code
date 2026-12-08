@@ -23143,5 +23143,11 @@
   "b04d07a7e53f477b": "Le modèle OpenRouter qui transcrit votre dictée.",
   "e7099a2abf7a2773": "tts synthèse vocale parler lecture à voix haute voix lecture Grok OpenRouter ElevenLabs",
   "9cbfb8fc9be6b579": ["Suivi des demandes de fusion ", ["references"]],
-  "8aa9ad39cfb09049": "Le relais limite les mises à jour d'activité de l'agent provenant de cet environnement."
+  "8aa9ad39cfb09049": "Le relais limite les mises à jour d'activité de l'agent provenant de cet environnement.",
+  "0c5e00dd295837c9": "Destination SSH…",
+  "c3287649d194686e": "utilisateur@hôte",
+  "d983933c3a9c9982": "Destination SSH",
+  "f126cc0fc427d007": "Les éditeurs, terminaux et gestionnaires de fichiers de cet appareil ouvrent les fichiers de cet environnement en SSH à cette destination. Laissez vide pour utiliser l'adresse annoncée par l'environnement.",
+  "431eab959a9a3c95": "Destination",
+  "3cf71a5d1f655db5": "Utilisez un hôte ou utilisateur@hôte. Aucune partie ne peut commencer par un tiret."
 }

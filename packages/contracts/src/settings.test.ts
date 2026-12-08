@@ -341,3 +341,28 @@ it.each(["chatgpt", "openai"])(
     expect(settings.speechCorrectionWord).toBe("correct");
   },
 );
+
+describe("ClientSettings remote open SSH destinations", () => {
+  it("keeps a host or user@host destination per environment", () => {
+    const settings = decodeClientSettings({
+      remoteOpenSshDestinations: { "environment-1": "sqve@bullerbyn", "environment-2": "sol" },
+    });
+    expect(settings.remoteOpenSshDestinations).toEqual({
+      "environment-1": "sqve@bullerbyn",
+      "environment-2": "sol",
+    });
+    expect(decodeClientSettings({}).remoteOpenSshDestinations).toEqual({});
+  });
+
+  it.each([
+    "-oProxyCommand=touch",
+    "sqve@-oProxyCommand=touch",
+    "-sqve@bullerbyn",
+    "sqve bullerbyn",
+    "",
+  ])("rejects %j, which ssh could read as an option or a second word", (destination) => {
+    expect(() =>
+      decodeClientSettings({ remoteOpenSshDestinations: { "environment-1": destination } }),
+    ).toThrow();
+  });
+});
