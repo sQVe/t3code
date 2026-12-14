@@ -18,6 +18,7 @@ import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
+import { removeEmptyDirectory } from "../vcs/removeEmptyDirectory.ts";
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
 import { parseGitfileTarget } from "../project/worktreeContainer.ts";
@@ -120,20 +121,18 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
       ),
       Effect.orElseSucceed(() => false),
     );
-  // `git worktree add` refuses a non-empty target but accepts an empty one. Keep the folder
-  // itself: Windows cannot remove a folder that is still a terminal's or provider's cwd.
-  const clearLeftovers = (worktreePath: string) =>
-    fileSystem
-      .readDirectory(worktreePath)
-      .pipe(
-        Effect.flatMap((entries) =>
-          Effect.forEach(
-            entries,
-            (entry) => fileSystem.remove(path.join(worktreePath, entry), { recursive: true }),
-            { discard: true },
-          ),
-        ),
-      );
+  const clearLeftovers = Effect.fn("restoreMissingWorktree.clearLeftovers")(function* (
+    worktreePath: string,
+  ) {
+    for (const entry of yield* fileSystem.readDirectory(worktreePath)) {
+      if (LEFTOVER_WORKTREE_ENTRIES.has(entry)) {
+        yield* fileSystem.remove(path.join(worktreePath, entry), { recursive: true });
+      }
+    }
+
+    // Targeted pruning requires a missing path. Windows may keep an empty cwd open.
+    yield* removeEmptyDirectory(worktreePath).pipe(Effect.ignore);
+  });
   const taskFolders = yield* TaskFolders.TaskFolders;
   // Git keeps a checkout whose post-checkout hook failed, before setup could run in it.
   // The next restore hands it over as recreated instead of skipping it as present.
@@ -336,16 +335,16 @@ export const makeRestoreMissingWorktree = Effect.gen(function* () {
     const leftover = exists && (yield* isLeftoverFolder(worktreePath));
     const pending = exists && !leftover && (yield* findPendingSubmodules(worktreePath)) !== null;
     const setupOwed = exists && !leftover && checkoutsAwaitingSetup.has(worktreePath);
-    if (
-      (exists && !leftover && !pending && !setupOwed) ||
-      !(yield* isManagedWorktreePath(worktreePath))
-    )
-      return;
+    const checkoutReady = !leftover && !pending && !setupOwed;
+    if (exists && checkoutReady) return;
+
     const project = yield* projects.getById(thread.projectId).pipe(
       Effect.map(Option.getOrUndefined),
       Effect.orElseSucceed(() => undefined),
     );
     if (project === undefined) return;
+    if (!(yield* isManagedWorktreePath(worktreePath, project.workspaceRoot, branch))) return;
+
     if (pending) {
       yield* finishPendingSubmodules({ cwd: project.workspaceRoot, worktreePath }).pipe(
         Effect.mapError((cause) => new WorktreeRecreateError({ worktreePath, branch, cause })),

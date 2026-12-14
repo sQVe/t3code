@@ -5,6 +5,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
+import { parseGitfileTarget } from "./worktreeContainer.ts";
 import * as ProcessRunner from "../processRunner.ts";
 import { explicitBareRepositoryEnv, unsetInheritedRepositoryEnv } from "../vcs/VcsProcess.ts";
 
@@ -47,34 +48,68 @@ const isDirectory = Effect.fn("BareContainer.isDirectory")(function* (target: st
   );
 });
 
-const pointsAtBareDir = Effect.fn("BareContainer.pointsAtBareDir")(function* (folder: string) {
+const gitDirectory = Effect.fn("BareContainer.gitDirectory")(function* (folder: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const contents = yield* fileSystem
     .readFileString(path.join(folder, ".git"))
     .pipe(Effect.orElseSucceed(() => ""));
-  const firstLine = contents.split(/\r?\n/u, 1)[0] ?? "";
-  if (!firstLine.startsWith("gitdir:")) return false;
-  const target = path.resolve(folder, firstLine.slice("gitdir:".length).trim());
-  return target === path.join(folder, ".bare");
+  const target = parseGitfileTarget(contents);
+  return target === undefined ? null : path.resolve(folder, target);
 });
 
-/** The nearest folder at or above `start` that is a bare container. */
+export const isContainerCheckout = Effect.fn("BareContainer.isContainerCheckout")(function* (
+  checkout: string,
+  bareDir: string,
+) {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const target = yield* gitDirectory(checkout);
+  if (target === null || path.dirname(target) !== path.join(bareDir, "worktrees")) return false;
+
+  const backlink = yield* fileSystem
+    .readFileString(path.join(target, "gitdir"))
+    .pipe(Effect.orElseSucceed(() => ""));
+  return path.resolve(target, backlink.trim()) === path.join(checkout, ".git");
+});
+
 export const findBareContainer = Effect.fn("BareContainer.find")(function* (start: string) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  let folder = yield* fileSystem
+  const real = yield* fileSystem
     .realPath(start)
     .pipe(Effect.orElseSucceed(() => path.resolve(start)));
-  while (true) {
-    const bareDir = path.join(folder, ".bare");
-    if ((yield* isDirectory(bareDir)) && (yield* pointsAtBareDir(folder)))
-      return Option.some<BareContainer>({ container: folder, bareDir });
+  let folder = real;
+  while (
+    !(yield* fileSystem.exists(path.join(folder, ".git")).pipe(Effect.orElseSucceed(() => true)))
+  ) {
     const parent = path.dirname(folder);
     if (parent === folder) return Option.none<BareContainer>();
     folder = parent;
   }
+
+  const target = path.join(folder, ".bare");
+  if (yield* isDirectory(target)) {
+    const metadata = real === target || real.startsWith(target + path.sep);
+    if (real !== folder && !metadata) return Option.none<BareContainer>();
+    if ((yield* gitDirectory(folder)) !== target) return Option.none<BareContainer>();
+    return Option.some<BareContainer>({ container: folder, bareDir: target });
+  }
+
+  const container = path.dirname(folder);
+  const bareDir = path.join(container, ".bare");
+  if (!(yield* isDirectory(bareDir))) return Option.none<BareContainer>();
+  if ((yield* gitDirectory(container)) !== bareDir) return Option.none<BareContainer>();
+  if (!(yield* isContainerCheckout(folder, bareDir))) return Option.none<BareContainer>();
+  return Option.some<BareContainer>({ container, bareDir });
 });
+
+export function matchesSiblingName(name: string, branch: string) {
+  const base = sanitizeBranchName(branch);
+  if (name === base) return true;
+  if (!name.startsWith(base + "-")) return false;
+  return /^(?:[2-9]|[1-9]\d+)$/.test(name.slice(base.length + 1));
+}
 
 /** The first free `<container>/<sanitized branch>`, adding `-2`, `-3`, ... when it is taken. */
 export const siblingPath = Effect.fn("BareContainer.siblingPath")(function* (

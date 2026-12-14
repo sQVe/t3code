@@ -51,6 +51,23 @@ it.layer(layer)("bare containers", (it) => {
     }),
   );
 
+  it.effect("keeps independent repositories inside a bare container separate", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const { container, source } = yield* makeContainer();
+      yield* git(container, "worktree", "add", "main", "main");
+      const checkout = path.join(container, "main");
+      for (const parent of [container, checkout]) {
+        const independent = path.join(parent, "other");
+        yield* git(parent, "clone", "--quiet", source, independent);
+        assert.isTrue(Option.isNone(yield* findBareContainer(independent)), independent);
+      }
+      const unrelated = path.join(container, "external");
+      yield* git(source, "worktree", "add", "--detach", unrelated);
+      assert.isTrue(Option.isNone(yield* findBareContainer(unrelated)));
+    }),
+  );
+
   it.effect("finds nothing for a normal repository or a .bare without the gitfile", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
