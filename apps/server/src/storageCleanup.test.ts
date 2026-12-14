@@ -2717,6 +2717,46 @@ describe("bare container worktrees", () => {
     }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
   );
 
+  it.effect("keeps an idle sibling when its renamed branch would prevent recovery", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const { fixture, checkout, sibling } = yield* containerFixture(false);
+      yield* fixture.command(sibling, ["branch", "-m", "renamed"]);
+      fixture.setProjectRoots([checkout]);
+      fixture.setSettings({
+        storageCleanup: { ...DEFAULT_SERVER_SETTINGS.storageCleanup, worktreeAfterDays: 8 },
+      });
+      fixture.setThreads([shell({ branch: "renamed", worktreePath: sibling })]);
+
+      const { entries } = yield* fixture.service.runNow;
+
+      expect(entries).toEqual([expect.objectContaining({ path: sibling, outcome: "kept" })]);
+      expect(yield* fixture.fs.exists(sibling)).toBe(true);
+    }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+  );
+
+  it.effect("keeps an unrelated repository's worktree inside the same container", () =>
+    Effect.gen(function* () {
+      yield* TestClock.setTime(NOW_MS);
+      const { fixture, checkout, sibling } = yield* containerFixture(false);
+      yield* fixture.command(checkout, ["worktree", "remove", sibling]);
+      yield* fixture.command(fixture.repo, ["worktree", "add", "--force", sibling, "feature"]);
+      fixture.setProjectRoots([checkout]);
+      fixture.setDeletedThreads([deletedOwner(sibling)], checkout);
+
+      const { entries } = yield* fixture.service.runNow;
+
+      expect(entries).toEqual([
+        expect.objectContaining({
+          path: sibling,
+          outcome: "kept",
+          reason: "Outside the managed worktree folder",
+        }),
+      ]);
+      expect(yield* fixture.fs.exists(sibling)).toBe(true);
+    }).pipe(Effect.provide(cleanupTestLayer), Effect.scoped),
+  );
+
   it.effect("keeps a container's default checkout that a deleted thread used", () =>
     Effect.gen(function* () {
       yield* TestClock.setTime(NOW_MS);

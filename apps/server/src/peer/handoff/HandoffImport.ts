@@ -101,7 +101,6 @@ const make = Effect.gen(function* () {
     return taken ? `${preferred}-${input.handoffId.slice(0, 8)}` : preferred;
   });
 
-
   const pendingUpload = Effect.fn("HandoffImport.pendingUpload")(function* (
     attachmentId: string,
     uploadOwner: string,

@@ -48,7 +48,11 @@ import * as ServerConfig from "./config.ts";
 import * as GitManager from "./git/GitManager.ts";
 import * as GitWorkflowService from "./git/GitWorkflowService.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
-import { findBareContainer } from "./project/bareContainer.ts";
+import {
+  findBareContainer,
+  isContainerCheckout,
+  matchesSiblingName,
+} from "./project/bareContainer.ts";
 import { scratchFolderRoot } from "./project/ManagedProjectFolders.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
 import * as ProjectionStore from "./orchestration-v2/ProjectionStore.ts";
@@ -1536,7 +1540,11 @@ const make = Effect.gen(function* () {
         Effect.provideService(FileSystem.FileSystem, fs),
         Effect.provideService(Path.Path, path),
       );
-      return Option.isSome(found) && path.dirname(realPath) === found.value.container;
+      if (Option.isNone(found) || path.dirname(realPath) !== found.value.container) return false;
+      return yield* isContainerCheckout(realPath, found.value.bareDir).pipe(
+        Effect.provideService(FileSystem.FileSystem, fs),
+        Effect.provideService(Path.Path, path),
+      );
     });
     const worktreePathReason = Effect.fn("StorageCleanup.worktreePathReason")(function* (
       worktreePath: string,
@@ -2199,6 +2207,13 @@ const make = Effect.gen(function* () {
           return keep("repository or branch changed");
         });
         if (changed !== false && !detached) return yield* keepChanged;
+        if (!deleted && taskFolder === null && !roots.some((root) => inside(root, worktreeKey))) {
+          if (
+            thread.branch === null ||
+            !matchesSiblingName(path.basename(worktreePath), thread.branch)
+          )
+            return keep("worktree name does not match the branch for recovery");
+        }
         const keepNotDue = (reason: string) =>
           detached ? keepChanged : Effect.sync(() => keep(reason));
         const head = yield* git.resolveCommit({ cwd: worktreePath, revision: "HEAD" });
