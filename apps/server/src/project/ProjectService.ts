@@ -606,15 +606,19 @@ export const make = Effect.gen(function* () {
   const workspaceScanDirectory = Effect.fn("ProjectService.workspaceScanDirectory")(
     function* (cwd: string) {
       if (yield* fileSystem.exists(cwd).pipe(Effect.orElseSucceed(() => true))) return cwd;
-      if (!(yield* isManagedWorktreePath(cwd))) return cwd;
       const snapshot = yield* Effect.flatten(
         threadProjections.readShellSnapshot({ worktreePath: cwd }),
       );
       const thread = [...snapshot.threads, ...snapshot.archivedThreads].find(
         (candidate) => candidate.branch !== null,
       );
-      if (thread === undefined) return cwd;
-      return Option.getOrUndefined(yield* readRow(thread.projectId))?.workspaceRoot ?? cwd;
+      if (thread?.branch == null) return cwd;
+
+      const project = yield* readRow(thread.projectId);
+      if (Option.isNone(project)) return cwd;
+      const root = project.value.workspaceRoot;
+      const managed = yield* isManagedWorktreePath(cwd, root, thread.branch);
+      return managed ? root : cwd;
     },
     (effect, cwd) => Effect.orElseSucceed(effect, () => cwd),
   );

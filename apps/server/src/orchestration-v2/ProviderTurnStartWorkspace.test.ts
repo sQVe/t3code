@@ -297,6 +297,42 @@ it.effect(
     }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("restores a missing bare sibling and schedules setup only for its own checkout", () =>
+  Effect.gen(function* () {
+    const { fs, path, baseDir, workspaceRoot, git, restore, thread } = yield* fixture;
+    const container = path.join(yield* fs.realPath(baseDir), "platform");
+    yield* git(baseDir, ["clone", "--bare", workspaceRoot, path.join(container, ".bare")]);
+    yield* fs.writeFileString(path.join(container, ".git"), "gitdir: .bare\n");
+    const main = path.join(container, "main");
+    yield* git(container, ["worktree", "add", main, "main"]);
+    const projectId = yield* registerProject(main);
+    const base = path.join(container, "feature-restore");
+    const worktreePath = base + "-2";
+    const sibling = { ...thread, projectId, worktreePath };
+    yield* git(main, ["worktree", "add", "-b", thread.branch, worktreePath]);
+    yield* git(main, ["worktree", "remove", worktreePath]);
+
+    const outside = path.join(baseDir, "other");
+    yield* fs.makeDirectory(outside);
+    yield* fs.symlink(outside, base);
+    for (const target of [
+      base,
+      path.join(container, "unrelated"),
+      path.join(main, "feature-restore"),
+    ]) {
+      yield* restore.restore({ ...sibling, worktreePath: target });
+      assert.isFalse(yield* fs.exists(path.join(target, ".git")));
+    }
+    yield* restore.restore({ ...thread, worktreePath });
+    assert.isFalse(yield* fs.exists(worktreePath));
+
+    yield* restore.restore(sibling);
+    assert.isTrue(yield* fs.exists(path.join(worktreePath, ".git")));
+    assert.equal(yield* git(worktreePath, ["branch", "--show-current"]), thread.branch);
+    assert.equal((yield* restore.pendingSetup(sibling))?.worktreePath, worktreePath);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("leaves a managed non-Git directory with user files intact", () =>
   Effect.gen(function* () {
     const { fs, path, worktreePath, restore, thread } = yield* fixture;
