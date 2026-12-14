@@ -21,6 +21,7 @@ import {
 import * as ServerConfig from "../../config.ts";
 import type * as ThreadImportService from "../../orchestration-v2/ThreadImportService.ts";
 import * as ManagedProjectFolders from "../../project/ManagedProjectFolders.ts";
+import { branchNamedWorktreePath } from "../../project/bareContainer.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import { resolveWorktreesDirectory } from "../../worktreesDirectory.ts";
 import * as HandoffGit from "./HandoffGit.ts";
@@ -64,6 +65,42 @@ const make = Effect.gen(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const git = yield* HandoffGit.HandoffGit;
   const uploadOwners = yield* PendingUploadOwners.PendingUploadOwners;
+
+  const checkoutPath = Effect.fn("HandoffImport.checkoutPath")(function* (
+    input: Parameters<HandoffImport["Service"]["applyBundle"]>[0],
+    worktreesSetting: string,
+  ) {
+    // Thread worktree paths are stored trimmed, so the folder must not end in whitespace the branch
+    // keeps. A branch like "\u00a0.\u00a0" trims to ".", which would name the parent itself.
+    const trimmed = (input.bundle.branch ?? "").replace(/\//g, "-").trim();
+    const name =
+      trimmed === "" || trimmed === "." || trimmed === ".."
+        ? `handoff-${input.handoffId}`
+        : trimmed;
+    const sibling = yield* branchNamedWorktreePath(input.repoRoot, Effect.succeed(name)).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
+    if (sibling !== null) return sibling;
+
+    const parent = resolveWorktreesDirectory(
+      worktreesSetting,
+      config.worktreesDir,
+      path,
+      yield* HostProcess.HomeDirectory,
+    );
+    if (parent === null) {
+      return yield* new OrchestratorMcpFailure({
+        code: "invalid_request",
+        message:
+          "This environment's worktree location is not usable. Fix it in Settings → Storage.",
+      });
+    }
+    const preferred = path.join(parent, path.basename(input.repoRoot), name);
+    // An earlier move of the same branch may still have its checkout there.
+    const taken = yield* fileSystem.exists(preferred).pipe(Effect.orElseSucceed(() => true));
+    return taken ? `${preferred}-${input.handoffId.slice(0, 8)}` : preferred;
+  });
 
   const pendingUpload = Effect.fn("HandoffImport.pendingUpload")(function* (
     attachmentId: string,
@@ -177,30 +214,7 @@ const make = Effect.gen(function* () {
       const worktreesSetting = currentSettings.worktreesDirectory;
       const submodules = resolveProjectSettings(currentSettings, input.projectId).settings
         .worktreeSubmodules;
-      const parent = resolveWorktreesDirectory(
-        worktreesSetting,
-        config.worktreesDir,
-        path,
-        yield* HostProcess.HomeDirectory,
-      );
-      if (parent === null) {
-        return yield* new OrchestratorMcpFailure({
-          code: "invalid_request",
-          message:
-            "This environment's worktree location is not usable. Fix it in Settings → Storage.",
-        });
-      }
-      // Thread worktree paths are stored trimmed, so the folder must not end in whitespace the branch
-      // keeps. A branch like "\u00a0.\u00a0" trims to ".", which would name the parent itself.
-      const trimmed = (input.bundle.branch ?? "").replace(/\//g, "-").trim();
-      const name = trimmed === "" || trimmed === "." ? `handoff-${input.handoffId}` : trimmed;
-      const preferred = path.join(parent, path.basename(input.repoRoot), name);
-      // An earlier move of the same branch may still have its checkout there.
-      const worktreePath = (yield* fileSystem
-        .exists(preferred)
-        .pipe(Effect.orElseSucceed(() => true)))
-        ? `${preferred}-${input.handoffId.slice(0, 8)}`
-        : preferred;
+      const worktreePath = yield* checkoutPath(input, worktreesSetting);
       const applied = yield* git
         .apply({
           repoRoot: input.repoRoot,
