@@ -1,6 +1,7 @@
 import {
   CommandId,
   EventId,
+  linkOriginIsFenced,
   threadMoveMessageId,
   type OrchestrationV2AppThread,
   type OrchestrationV2DomainEvent,
@@ -22,6 +23,7 @@ import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
+import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ImportedHistory from "./importedHistory.ts";
@@ -96,6 +98,7 @@ const make = Effect.gen(function* () {
   const sink = yield* EventSink.EventSinkV2;
   const threads = yield* ThreadManagement.ThreadManagementService;
   const crypto = yield* Digest.Digest;
+  const worktreeRestore = yield* ThreadWorktreeRestore;
   const imports = yield* KeyedLock.make<ThreadId>();
 
   /** The thread an import of `source` creates here, the same on every retry. */
@@ -218,6 +221,11 @@ const make = Effect.gen(function* () {
               ),
               Effect.mapError((cause) => new ThreadImportWriteError({ threadId, cause })),
             );
+
+          const fenced = input.linkOrigin !== undefined && linkOriginIsFenced(input.linkOrigin);
+          if (landed === null && workspace !== undefined && !fenced) {
+            yield* worktreeRestore.markSetupPending(workspace.worktreePath);
+          }
         }
         // A retry, or the loser of a race, continues the thread only as the import that made it.
         if (landed !== null) {

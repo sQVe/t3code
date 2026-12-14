@@ -57,6 +57,7 @@ import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as VcsProcess from "../../vcs/VcsProcess.ts";
+import { ThreadWorktreeRestore } from "../../workspace/restoreMissingWorktree.ts";
 import * as TaskFolders from "../../workspace/TaskFolders.ts";
 import * as PeerForwarding from "../PeerForwarding.ts";
 import * as PeerLinks from "../PeerLinks.ts";
@@ -184,6 +185,7 @@ const layerOrchestration = (
   workspace: string,
   captured: Ref.Ref<ReadonlyArray<CapturedTurn>>,
   holdTurn?: Effect.Effect<void>,
+  worktreeSetup?: ProviderReplayHarness.ProviderReplayLayerOptions["worktreeSetup"],
 ) => {
   const layerDatabase = SqlitePersistence.layerMemory;
   const layerStores = Layer.mergeAll(
@@ -207,7 +209,7 @@ const layerOrchestration = (
         ...(holdTurn === undefined ? {} : { holdTurn }),
       }),
     ),
-    { databaseLayer: layerDatabase },
+    { databaseLayer: layerDatabase, ...(worktreeSetup === undefined ? {} : { worktreeSetup }) },
   );
   return ThreadManagement.layer.pipe(
     Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
@@ -226,9 +228,33 @@ const serveBox = (
   descriptor = box,
 ) =>
   Effect.gen(function* () {
+    const pending = new Set<string>();
+    const setups: Array<{ worktreePath: string; previousTurns: number }> = [];
+    const orchestration = layerOrchestration("box", boxRepo, captured, undefined, {
+      pending: ({ projectId, worktreePath }) => {
+        const project = projects.find((candidate) => candidate.id === projectId);
+        if (!project || !worktreePath || !pending.has(worktreePath)) return Effect.undefined;
+        return Effect.succeed({ project, worktreePath });
+      },
+      run: ({ worktreePath }) =>
+        Effect.gen(function* () {
+          const turns = yield* Ref.get(captured);
+          pending.delete(worktreePath);
+          setups.push({ worktreePath, previousTurns: turns.length });
+          return { status: "no-script" as const };
+        }),
+    });
     const core = yield* Layer.mergeAll(
       ThreadImportService.layer.pipe(
-        Layer.provideMerge(layerOrchestration("box", boxRepo, captured)),
+        Layer.provide(
+          Layer.mock(ThreadWorktreeRestore)({
+            markSetupPending: (worktreePath) =>
+              Effect.sync(() => {
+                pending.add(worktreePath);
+              }),
+          }),
+        ),
+        Layer.provideMerge(orchestration),
       ),
       VcsProcess.layer,
     ).pipe(
@@ -286,6 +312,7 @@ const serveBox = (
     );
     return {
       ...served,
+      setups,
       orchestrator: Context.get(core, Orchestrator.OrchestratorV2),
     };
   });
@@ -551,20 +578,30 @@ it.live("finishes the original thread move after disconnecting during packaging"
 );
 
 it.live.each([
-  { lost: 0, checkoutRemoved: false },
-  { lost: 2, checkoutRemoved: false },
-  { lost: 2, checkoutRemoved: true },
+  { lost: 0, checkoutRemoved: false, bare: false },
+  { lost: 2, checkoutRemoved: false, bare: true },
+  { lost: 2, checkoutRemoved: false, bare: false },
+  { lost: 2, checkoutRemoved: true, bare: false },
 ])(
-  "a thread moves with its conversation and work after $lost lost import replies (checkout removed: $checkoutRemoved)",
-  ({ lost, checkoutRemoved }) =>
+  "a thread moves with its conversation and work after $lost lost import replies (checkout removed: $checkoutRemoved, bare destination: $bare)",
+  ({ lost, checkoutRemoved, bare }) =>
     Effect.scoped(
       Effect.gen(function* () {
         const fileSystem = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const { root, laptopRepo, boxRepo } = yield* makeRepos;
+        const { root, laptopRepo, boxRepo, origin, forgeUrl } = yield* makeRepos;
+        const container = path.join(yield* fileSystem.realPath(root), "platform");
+        const destination = bare ? path.join(container, "main") : boxRepo;
+        if (bare) {
+          yield* git(root, ["clone", "--bare", origin, path.join(container, ".bare")]);
+          yield* fileSystem.writeFileString(path.join(container, ".git"), "gitdir: .bare\n");
+          yield* git(container, ["worktree", "add", destination, "main"]);
+          yield* git(destination, ["remote", "set-url", "origin", forgeUrl]);
+          yield* git(destination, ["config", `url.${origin}.insteadOf`, forgeUrl]);
+        }
         const boxTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
         const laptopTurns = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
-        const b = yield* serveBox(boxRepo, path.join(root, "box-state"), boxTurns);
+        const b = yield* serveBox(destination, path.join(root, "box-state"), boxTurns);
         const dropped = yield* Ref.make(lost);
         const a = yield* makeLaptop(laptopRepo, laptopTurns, undefined, dropped);
         yield* linkTo(a.links, b, "full-access");
@@ -620,6 +657,8 @@ it.live.each([
         expect(firstTurn?.text).toContain("Continue where it left off.");
         // ...in a new worktree on the branch, with the commit and the edits.
         const worktree = there.thread.worktreePath!;
+        expect(b.setups).toEqual([{ worktreePath: worktree, previousTurns: 0 }]);
+        if (bare) expect(worktree).toBe(path.join(container, "fix-login"));
         expect(there.thread.branch).toBe("fix/login");
         expect((yield* git(worktree, ["log", "-1", "--format=%s"])).trim()).toBe("unpushed fix");
         expect(yield* fileSystem.readFileString(path.join(worktree, "app.ts"))).toBe(
@@ -1086,6 +1125,8 @@ it.live("a thread moved over a limited link stays fenced until its user there ad
       expect((yield* b.orchestrator.getThreadProjection(moved.threadId)).thread.runtimeMode).toBe(
         "auto",
       );
+      yield* idle(b.orchestrator, moved.threadId);
+      expect(b.setups).toEqual([]);
       expect(arrived?.access).toBe("auto");
       expect(arrived !== undefined && linkOriginIsFenced(arrived)).toBe(true);
 
