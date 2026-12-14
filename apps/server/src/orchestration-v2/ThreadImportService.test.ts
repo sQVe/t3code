@@ -14,6 +14,7 @@ import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import { OrchestratorDispatchError } from "./Orchestrator.ts";
@@ -92,6 +93,7 @@ const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>, rejectContinuat
         }),
       ),
     ),
+    Layer.provide(Layer.mock(ThreadWorktreeRestore)({})),
     Layer.provide(EventSink.layer),
     Layer.provideMerge(stores),
     Layer.provide(NodeCrypto.layer),
