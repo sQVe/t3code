@@ -580,14 +580,25 @@ it.effect("retains automation and sender attribution while a message waits in th
   return Effect.gen(function* () {
     const launches = yield* ThreadLaunch.ThreadLaunchService;
     const threads = yield* ThreadManagement.ThreadManagementService;
-    const launched = yield* launches.launch(
-      launchInput({
-        command: "command:automation:queue",
-        thread: "thread:automation:queue",
-        message: "First message",
-        workspace: { type: "worktree", baseRef: "main" },
-      }),
-    );
+    const linkedSender = {
+      environmentId: EnvironmentId.make("remote"),
+      threadId: ThreadId.make("thread:remote"),
+      title: "Remote",
+      verified: true as const,
+    };
+    const input = launchInput({
+      command: "command:automation:queue",
+      thread: "thread:automation:queue",
+      message: "First message",
+      workspace: { type: "worktree", baseRef: "main" },
+    });
+    const launched = yield* launches.launch({
+      ...input,
+      createdBy: "agent",
+      creationSource: "mcp",
+      initialMessage: { ...input.initialMessage!, linkedSender },
+    });
+    assert.deepEqual(launched.projection.messages[0]?.linkedSender, linkedSender);
     const scheduledTaskId = ScheduledTaskId.make("scheduled-task:queued");
     const senderThreadId = ThreadId.make("thread:agent-sender");
     const queued = yield* threads.sendToThread({
@@ -615,6 +626,7 @@ it.effect("retains automation and sender attribution while a message waits in th
       commandId: CommandId.make("command:automation:queued-fresh"),
       threadId: launched.threadId,
       messageId: MessageId.make("message:automation:queued-fresh"),
+      linkedSender,
       text: "Start over",
       attachments: [],
       mode: "steer",
@@ -624,6 +636,18 @@ it.effect("retains automation and sender attribution while a message waits in th
     });
     assert.equal(fresh.delivery, "queued");
     assert.isTrue(fresh.run.freshContext);
+
+    yield* threads.dispatch({
+      type: "queued-run.edit",
+      threadId: launched.threadId,
+      commandId: CommandId.make("command:automation:edit"),
+      runId: fresh.run.id,
+      text: "Different message",
+    });
+    const edited = yield* threads.getThreadProjection(launched.threadId);
+    const changed = edited.messages.find((item) => item.id === fresh.message.id);
+    assert.equal(changed?.text, "Different message");
+    assert.isUndefined(changed?.linkedSender);
   }).pipe(Effect.provide(harness.layer));
 });
 

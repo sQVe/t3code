@@ -57,6 +57,7 @@ import {
 } from "../telemetry/ProviderDimensions.ts";
 import { advertisedJsonSchema } from "./advertisedJsonSchema.ts";
 import * as McpClientInput from "./McpClientInput.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
@@ -269,31 +270,46 @@ const withModeLimit = (
 
 const decodeSenderThread = Schema.decodeUnknownOption(OrchestrationV2LinkedSender);
 
-/** Records the thread a linked environment calls for; a malformed header only loses the name. */
-const withSenderThread = (
-  invocation: McpInvocationContext.McpInvocationScope,
-  request: HttpServerRequest.HttpServerRequest,
-): McpInvocationContext.McpInvocationScope => {
-  const header = request.headers[McpInvocationContext.SENDER_THREAD_HEADER];
-  if (header === undefined || invocation.client?.linked !== true) return invocation;
+const parseSenderThread = (header: string) => {
   const [environmentId, threadId, title, ...rest] = header.trim().split("/");
   if (environmentId === undefined || threadId === undefined || title === undefined)
-    return invocation;
-  if (rest.length > 0) return invocation;
-  let decoded: Option.Option<OrchestrationV2LinkedSender>;
+    return undefined;
+  if (rest.length > 0) return undefined;
+
   try {
-    decoded = decodeSenderThread({
-      environmentId: decodeURIComponent(environmentId),
-      threadId: decodeURIComponent(threadId),
-      title: decodeURIComponent(title),
-    });
+    return Option.getOrUndefined(
+      decodeSenderThread({
+        environmentId: decodeURIComponent(environmentId),
+        threadId: decodeURIComponent(threadId),
+        title: decodeURIComponent(title),
+      }),
+    );
   } catch {
-    return invocation;
+    return undefined;
   }
-  return Option.isNone(decoded)
-    ? invocation
-    : { ...invocation, client: { ...invocation.client, senderThread: decoded.value } };
 };
+
+const verifiedSender = Effect.fn("McpHttpServer.verifiedSender")(function* (
+  request: HttpServerRequest.HttpServerRequest,
+  peers: PeerMcpClient.PeerMcpClient["Service"],
+  token: string,
+) {
+  const nonce = request.headers[PeerMcpClient.nonceHeader];
+  const sender = request.headers[McpInvocationContext.SENDER_THREAD_HEADER];
+  if (sender === undefined || nonce === undefined || !/^[A-Za-z0-9_-]{43}$/.test(nonce))
+    return undefined;
+
+  const claim = parseSenderThread(sender);
+  if (claim === undefined) return undefined;
+
+  const verified = yield* request.text.pipe(
+    Effect.flatMap((body) =>
+      peers.verifySender({ source: claim.environmentId, token, nonce, sender, body }),
+    ),
+    Effect.orElseSucceed(() => false),
+  );
+  return verified ? { ...claim, verified: true as const } : undefined;
+});
 
 /** Same bound as a client name at registration (`McpOAuth`). */
 const LINK_LABEL_MAX_LENGTH = 100;
@@ -321,6 +337,7 @@ const FORGE_LOOKUP_WAIT = Duration.seconds(1);
 
 const makeMcpAuthMiddleware = Effect.gen(function* () {
   const registry = yield* McpSessionRegistry.McpSessionRegistry;
+  const peers = yield* Effect.serviceOption(PeerMcpClient.PeerMcpClient);
   const clients = yield* Effect.serviceOption(McpClientAuthenticator);
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimeModeCeiling = serverSettings.managedPolicy?.limits?.maxRuntimeMode;
@@ -412,15 +429,26 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
         offerOAuth: Option.isSome(clients) && !looksLikeProviderToken(token),
       });
     }
-    const asked = withModeLimit(
-      withLinkLabel(withSenderThread(invocation, request), request),
-      request,
-    );
+    const asked = withModeLimit(withLinkLabel(invocation, request), request);
     if (asked === undefined) return invalidModeLimit;
-    const limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
+    let limited = McpInvocationContext.withRuntimeModeCeiling(asked, runtimeModeCeiling);
     const { agentFeedback, workflows, threadGroups } = yield* settingsFlags;
     if (limited.client?.linked === true && linksDisabled !== undefined) {
       return linkedEnvironmentsOff;
+    }
+    if (limited.client?.linked === true && Option.isSome(peers) && request.method === "POST") {
+      const challenge = request.headers[PeerMcpClient.challengeHeader];
+      if (challenge !== undefined) {
+        const proof = yield* peers.value.takeSenderProof(challenge);
+        return HttpServerResponse.empty({
+          status: 204,
+          headers: proof === undefined ? {} : { [PeerMcpClient.proofHeader]: proof },
+        });
+      }
+      const senderThread = yield* verifiedSender(request, peers.value, token);
+      if (senderThread !== undefined) {
+        limited = { ...limited, client: { ...limited.client, senderThread } };
+      }
     }
     const origin = Option.getOrUndefined(Option.map(requestUrl(request), (url) => url.origin));
     // A hung forge CLI must not hold the request past the client's connect timeout, and an

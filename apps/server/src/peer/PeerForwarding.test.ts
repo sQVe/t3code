@@ -44,6 +44,7 @@ import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
 import * as PeerForwarding from "./PeerForwarding.ts";
+import * as PeerMcpClient from "./PeerMcpClient.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import * as PeerLinkRequests from "./PeerLinkRequests.ts";
 import * as ThreadImportService from "../orchestration-v2/ThreadImportService.ts";
@@ -413,7 +414,7 @@ const makeLaptop = Effect.gen(function* () {
       }),
       Effect.provideService(McpSchema.McpServerClient, mcpClient),
     );
-  return { links: Context.get(linking, PeerLinks.PeerLinks), call, callAsClient };
+  return { linking, links: Context.get(linking, PeerLinks.PeerLinks), call, callAsClient };
 });
 
 const failureOf = (result: McpSchema.CallToolResult) => {
@@ -421,13 +422,79 @@ const failureOf = (result: McpSchema.CallToolResult) => {
   return result.isError === true && text?.type === "text" ? JSON.parse(text.text) : undefined;
 };
 
+type VerifySender = PeerMcpClient.PeerMcpClient["Service"]["verifySender"];
+
+const linkedPair = Effect.fn("PeerForwardingTest.linkedPair")(function* (
+  intercept: (verify: VerifySender) => VerifySender = (verify) => verify,
+) {
+  const seen = yield* Ref.make<Seen>(nothingSeen);
+  const linkSession = yield* Ref.make("");
+  const a = yield* makeLaptop;
+  const linking = yield* Layer.build(layerLinkingEnvironment(box));
+  const client = Context.get(linking, PeerMcpClient.PeerMcpClient);
+  const b = yield* serveBox(seen, linkSession).pipe(
+    Effect.provideService(PeerMcpClient.PeerMcpClient, {
+      ...client,
+      verifySender: intercept(client.verifySender),
+    }),
+    Effect.provideContext(linking),
+  );
+  const source = yield* Layer.build(Layer.fresh(NodeHttpServer.layerTest)).pipe(
+    Effect.flatMap((server) =>
+      servePeer(laptop, Layer.empty).pipe(
+        Effect.provideContext(server),
+        Effect.provideContext(a.linking),
+      ),
+    ),
+  );
+  yield* linkTo(Context.get(linking, PeerLinks.PeerLinks), source, "read-only");
+
+  return { a, b, seen, linkSession };
+});
+
+it.effect("a sender proof applies once to the exact thread, session and message", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const attempts: boolean[] = [];
+      let change: "sender" | "token" | "body" | undefined;
+      const { a, b, seen, linkSession } = yield* linkedPair((verify) =>
+        Effect.fn("PeerForwardingTest.checkProof")(function* (input) {
+          const altered =
+            change === undefined ? input : { ...input, [change]: input[change] + "x" };
+          const accepted = yield* verify(altered);
+          attempts.push(accepted, yield* verify(input));
+          return accepted;
+        }),
+      );
+      yield* linkTo(a.links, b, "auto");
+      yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
+
+      for (const field of ["sender", "token", "body", undefined] as const) {
+        change = field;
+        const sent = yield* a.call("thread:laptop-full", "t3_thread_send", {
+          environmentId: box.environmentId,
+          threadId: boxThread,
+          message: "Carry on there.",
+          clientRequestId: `check-${field ?? "original"}`,
+        });
+        expect(sent.isError).toBe(false);
+      }
+      expect(attempts).toEqual([false, false, false, false, false, false, true, false]);
+      const { sends } = yield* Ref.get(seen);
+      expect(sends.map((send) => send.linkedSender?.verified)).toEqual([
+        undefined,
+        undefined,
+        undefined,
+        true,
+      ]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("an agent here works on a linked environment's threads within its own modes", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const seen = yield* Ref.make<Seen>(nothingSeen);
-      const linkSession = yield* Ref.make("");
-      const b = yield* serveBox(seen, linkSession);
-      const a = yield* makeLaptop;
+      const { a, b, seen, linkSession } = yield* linkedPair();
       yield* linkTo(a.links, b, "auto");
       yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
 
@@ -464,6 +531,7 @@ it.effect("an agent here works on a linked environment's threads within its own 
         environmentId: laptop.environmentId,
         threadId: "thread:laptop-full",
         title: "thread:laptop-full",
+        verified: true,
       });
 
       // A plan-mode agent here may not steer that thread there: the box
@@ -607,7 +675,9 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
       yield* send("thread:laptop-full", "same-key");
       yield* send("thread:laptop-full", "same-key");
       yield* send("thread:laptop-other", "same-key");
-      const [first, retried, other] = (yield* Ref.get(seen)).sends.map((input) => input.commandId);
+      const { sends } = yield* Ref.get(seen);
+      expect(sends.map((input) => input.linkedSender)).toEqual([undefined, undefined, undefined]);
+      const [first, retried, other] = sends.map((input) => input.commandId);
       // The box sees every caller here as the one link, so the key is scoped
       // to its caller before it leaves: a retry matches, another agent's same
       // key does not.
@@ -621,10 +691,7 @@ it.effect("keeps a forwarded wait short and its retries scoped to the caller", (
 it.effect("launches in a linked environment with the caller's modes, retry-safe", () =>
   Effect.scoped(
     Effect.gen(function* () {
-      const seen = yield* Ref.make<Seen>(nothingSeen);
-      const linkSession = yield* Ref.make("");
-      const b = yield* serveBox(seen, linkSession);
-      const a = yield* makeLaptop;
+      const { a, b, seen, linkSession } = yield* linkedPair();
       yield* linkTo(a.links, b, "full-access");
       yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
       const codex = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5" };
@@ -650,6 +717,12 @@ it.effect("launches in a linked environment with the caller's modes, retry-safe"
       // The thread there runs with the caller's own modes here, below the
       // link's full access, and a retry asks for the same thread.
       expect(launched).toMatchObject({ runtimeMode: "full-access", interactionMode: "plan" });
+      expect(launched?.initialMessage?.linkedSender).toEqual({
+        environmentId: laptop.environmentId,
+        threadId: "thread:laptop-plan",
+        title: "thread:laptop-plan",
+        verified: true,
+      });
       expect(relaunched?.threadId).toBe(launched?.threadId);
       expect(retried.structuredContent).toEqual(first.structuredContent);
 

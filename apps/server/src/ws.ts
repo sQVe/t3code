@@ -2787,12 +2787,12 @@ export const layerWsRpc = (
                   (command.type === "prepared-run.retry"
                     ? threadLaunch.retryPreparation(command)
                     : ThreadMessageIntake.dispatchCommand(
-                        ThreadManagementService.withCreationProvenance(command, {
-                          createdBy: "user",
-                          creationSource:
-                            ("creationSource" in command ? command.creationSource : undefined) ??
+                        ThreadManagementService.withCreationProvenance(
+                          command,
+                          currentSession,
+                          ("creationSource" in command ? command.creationSource : undefined) ??
                             "web",
-                        }),
+                        ),
                         {
                           managesProviders:
                             currentSession.scopes.includes(AuthProvidersManageScope),

@@ -28,6 +28,7 @@ import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
 import {
   type ApplicationStoredEvent,
+  AuthStandardClientScopes,
   CheckpointId,
   CheckpointRef,
   CommandId,
@@ -2435,8 +2436,16 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         requestId,
         answers: { color: "  Blue  ", sizes: [], note: "" },
       };
-      const accepted = yield* orchestrator.dispatch(command);
-      const repeated = yield* orchestrator.dispatch(command);
+      const stamped = ThreadManagementService.withCreationProvenance(
+        command,
+        {
+          subject: "desktop-bootstrap",
+          scopes: AuthStandardClientScopes,
+        },
+        "web",
+      );
+      const accepted = yield* orchestrator.dispatch(stamped);
+      const repeated = yield* orchestrator.dispatch(stamped);
       assert.equal(repeated.sequence, accepted.sequence);
       const answered = yield* orchestrator.getThreadProjection(threadId);
       assert.equal(answered.runtimeRequests[0]?.status, "resolved");
@@ -2447,6 +2456,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       assert.equal(answeredItem?.type, "user_input_request");
       if (answeredItem?.type === "user_input_request") {
         assert.deepEqual(answeredItem.questionAnswer, {
+          ownerAnswered: true,
           requestId,
           answers: command.answers,
           attachmentsByQuestionId: {},
@@ -2460,6 +2470,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       assert.equal(answered.messages.length, 1);
       assert.equal(answered.messages[0]?.text, "Which color?\nBlue\n\nWhich sizes?\nNone selected");
       assert.equal(answered.messages[0]?.role, "user");
+      assert.equal(answered.messages[0]?.creationSource, "server");
       assert.equal(answered.runs.length, 1);
       assert.deepEqual(
         (yield* outbox.listByCommandId(command.commandId)).map((effect) => effect.request.type),
@@ -2560,6 +2571,8 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       yield* orchestrator.dispatch({
         type: "runtime-request.respond",
         commandId: CommandId.make("runtime-async-question-files-answer"),
+        createdBy: "agent",
+        creationSource: "mcp",
         threadId,
         requestId,
         answers: { color: "", sizes: ["Small"], note: "" },
@@ -2569,6 +2582,11 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       assert.equal(answered.messages.length, 1);
       assert.equal(answered.messages[0]?.text, "Which color?\n\nWhich sizes?\nSmall");
       assert.deepEqual(answered.messages[0]?.attachments, [screenshot]);
+      assert.equal(answered.messages[0]?.createdBy, "agent");
+      assert.equal(answered.messages[0]?.creationSource, "mcp");
+      const question = answered.turnItems.find((item) => item.type === "user_input_request");
+      assert.isDefined(question?.questionAnswer);
+      assert.isUndefined(question?.questionAnswer?.ownerAnswered);
     }),
   );
 

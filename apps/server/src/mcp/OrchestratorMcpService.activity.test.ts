@@ -363,6 +363,27 @@ it("readThread keeps pages compact without splitting an emoji across pages", asy
   const itemId = TurnItemId.make("turn-item-mcp-reasoning");
   const webhookToolItemId = TurnItemId.make("turn-item-mcp-webhook-tool");
   const webhookToken = "wJalrXUtnFEMI_K7MDENG-bPxRfiCYEXAMPLEKEY1234";
+  const linkedSender = {
+    environmentId: EnvironmentId.make("origin"),
+    threadId: ThreadId.make("sender"),
+  };
+  const remote = {
+    createdBy: "agent",
+    creationSource: "mcp",
+    linkedSender: { ...linkedSender, title: "Sender" },
+  };
+  const messages = [
+    { ...remote, id: "verified", linkedSender: { ...remote.linkedSender, verified: true } },
+    { ...remote, id: "legacy" },
+    { id: "local", createdBy: "agent", creationSource: "mcp", senderThreadId: parentThreadId },
+    { id: "async-answer:live", createdBy: "user", creationSource: "web" },
+    {
+      ...remote,
+      id: "ambiguous",
+      senderThreadId: parentThreadId,
+      linkedSender: { ...remote.linkedSender, verified: true },
+    },
+  ];
   const projection = {
     thread: baseThread({
       threadId: parentThreadId,
@@ -383,7 +404,7 @@ it("readThread keeps pages compact without splitting an emoji across pages", asy
     visibleTurnItems: [],
     providerTurns: [],
     runtimeRequests: [],
-    messages: [],
+    messages,
     contextTransfers: [],
     subagents: [],
     updatedAt: now,
@@ -428,6 +449,27 @@ it("readThread keeps pages compact without splitting an emoji across pages", asy
         output: {
           webhookUrl: `https://relay.test/v1/hooks/0123456789abcdef/task-1/${webhookToken}`,
           path: `/api/hooks/task-1/${webhookToken}`,
+        },
+      },
+    },
+    ...messages.map((message, index) => ({
+      ...row,
+      position: 13 + index,
+      sourceItemId: TurnItemId.make(message.id),
+      item: { ...row.item, type: "user_message", messageId: message.id },
+    })),
+    {
+      ...row,
+      position: 18,
+      sourceItemId: TurnItemId.make("question"),
+      item: {
+        ...row.item,
+        type: "user_input_request",
+        questions: [{ id: "choice", question: "Pick?", options: [] }],
+        questionAnswer: {
+          ownerAnswered: true,
+          answers: { choice: "A" },
+          attachmentsByQuestionId: {},
         },
       },
     },
@@ -574,6 +616,21 @@ it("readThread keeps pages compact without splitting an emoji across pages", asy
     expect(webhookToolText).not.toContain('"s3"');
     expect(webhookToolText).not.toContain('\n  "');
     expect(webhookTool.recentRuns).toEqual([]);
+    const provenance = yield* service.readThread(makeScope(), {
+      threadId: parentThreadId,
+      view: "activity",
+      afterPosition: 12,
+    });
+    const [verified, legacy, local, mixed, ambiguous, question] = provenance.items;
+    expect(verified?.linkedSender).toEqual(linkedSender);
+    expect(verified?.senderThreadId).toBeUndefined();
+    expect(legacy?.linkedSender).toBeUndefined();
+    expect(local?.senderThreadId).toBe(parentThreadId);
+    expect(mixed?.creationSource).toBe("server");
+    expect(ambiguous?.senderThreadId).toBeUndefined();
+    expect(ambiguous?.linkedSender).toBeUndefined();
+    expect(question?.ownerAnswered).toBe(true);
+    expect(JSON.parse(question?.text ?? "")).toMatchObject({ answers: { choice: "A" } });
     expect(webhookTool.earlierPosition).toBeUndefined();
   }).pipe(Effect.provide(layer), Effect.runPromise);
 });
