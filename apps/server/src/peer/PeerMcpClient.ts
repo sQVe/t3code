@@ -6,6 +6,12 @@ import {
   type OrchestrationV2LinkedSender,
   type RuntimeMode,
 } from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import type * as Mac from "effect/crypto/Mac";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Base64Url from "effect/encoding/Base64Url";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as PayloadSigner from "../auth/PayloadSigner.ts";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -42,6 +48,14 @@ export interface PeerCallLimits {
 export class PeerMcpClient extends Context.Service<
   PeerMcpClient,
   {
+    readonly takeSenderProof: (nonce: string) => Effect.Effect<string | undefined>;
+    readonly verifySender: (input: {
+      readonly source: EnvironmentId;
+      readonly token: string;
+      readonly nonce: string;
+      readonly sender: string;
+      readonly body: string;
+    }) => Effect.Effect<boolean>;
     /** Calls `tool` on the peer and decodes its structured result with `success`. */
     readonly call: <S extends Schema.Decoder<unknown>>(input: {
       readonly environmentId: EnvironmentId;
@@ -153,15 +167,38 @@ const responseJson = (contentType: string | undefined, text: string) =>
         .join("")
     : text;
 
+export const nonceHeader = "t3-sender-nonce";
+export const challengeHeader = "t3-sender-challenge";
+export const proofHeader = "t3-sender-proof";
+
+const encodeBody = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
+
+const proofPayload = (target: EnvironmentId, nonce: string, sender: string, body: string) =>
+  JSON.stringify(["t3-sender-v1", target, nonce, sender, body]);
+
 const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const httpClient = yield* HttpClient.HttpClient;
   const environment = yield* ServerEnvironment.ServerEnvironment;
+  const random = yield* SecureRandom.SecureRandom;
+  const cryptoContext = yield* Effect.context<Mac.Mac>();
+  const signWith = (token: string) =>
+    PayloadSigner.fromSecret(new TextEncoder().encode(token)).pipe(Effect.provide(cryptoContext));
+
+  // Only the forwarding server holds the proof, and only while that exact call is in flight.
+  const pending = new Map<string, string>();
+  const takeSenderProof = (nonce: string) =>
+    Effect.sync(() => {
+      const proof = pending.get(nonce);
+      pending.delete(nonce);
+      return proof;
+    });
+
   // One MCP session per peer and address, reused across calls. The peer keeps
   // sessions in memory, so a restart there answers 404 and we start a new one.
   const sessions = yield* Ref.make<ReadonlyMap<string, string>>(new Map());
 
-  const post = (url: string, token: string, body: unknown, headers: Record<string, string>) =>
+  const post = (url: string, token: string, body: string, headers: Record<string, string>) =>
     httpClient.execute(
       HttpClientRequest.post(`${url}/mcp`).pipe(
         HttpClientRequest.setHeaders({
@@ -169,9 +206,31 @@ const make = Effect.gen(function* () {
           authorization: `Bearer ${token}`,
           ...headers,
         }),
-        HttpClientRequest.setBody(HttpBody.text(JSON.stringify(body), "application/json")),
+        HttpClientRequest.setBody(HttpBody.text(body, "application/json")),
       ),
     );
+
+  const verifySender: PeerMcpClient["Service"]["verifySender"] = Effect.fn(
+    "PeerMcpClient.verifySender",
+  )(
+    function* ({ source, token, nonce, sender, body }) {
+      const reverse = yield* links.resolve(source);
+      const response = yield* post(reverse.url, reverse.token, "{}", {
+        [challengeHeader]: nonce,
+      }).pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" }));
+      const proof = response.headers[proofHeader];
+      if (response.status !== 204 || proof === undefined) return false;
+
+      const target = yield* environment.getEnvironmentId;
+      const verifier = yield* signWith(token);
+      return yield* verifier.verify(proofPayload(target, nonce, sender, body), proof);
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.timeout("10 seconds"),
+        Effect.orElseSucceed(() => false),
+      ),
+  );
 
   // A peer that renews a used link says when it now ends; one that does not sends nothing.
   const recordLinkExpiry = (
@@ -200,7 +259,7 @@ const make = Effect.gen(function* () {
       const initialized = yield* post(
         url,
         token,
-        {
+        encodeBody({
           jsonrpc: "2.0",
           id: 0,
           method: "initialize",
@@ -209,7 +268,7 @@ const make = Effect.gen(function* () {
             capabilities: {},
             clientInfo: { name: "t3code-peer", version: "1" },
           },
-        },
+        }),
         limitHeader,
       );
       const sessionId = initialized.headers["mcp-session-id"];
@@ -230,7 +289,7 @@ const make = Effect.gen(function* () {
       const notified = yield* post(
         url,
         token,
-        { jsonrpc: "2.0", method: "notifications/initialized" },
+        encodeBody({ jsonrpc: "2.0", method: "notifications/initialized" }),
         { ...limitHeader, "mcp-session-id": sessionId, "mcp-protocol-version": PROTOCOL_VERSION },
       );
       if (notified.status >= 500) {
@@ -276,27 +335,41 @@ const make = Effect.gen(function* () {
         ),
       };
       const sessionKey = `${input.environmentId} ${resolved.url}`;
-      const callOnce = (sessionId: string) =>
-        post(
-          resolved.url,
-          resolved.token,
-          {
-            jsonrpc: "2.0",
-            id: 1,
-            method: "tools/call",
-            params: { name: input.tool, arguments: input.arguments },
-          },
-          {
-            ...limitHeader,
-            ...senderHeader,
-            ...(input.questionCursor === undefined
-              ? {}
-              : { [McpInvocationContext.QUESTION_CURSOR_HEADER]: input.questionCursor }),
-            ...labelHeader,
-            "mcp-session-id": sessionId,
-            "mcp-protocol-version": PROTOCOL_VERSION,
-          },
+      const callOnce = Effect.fn("PeerMcpClient.callOnce")(function* (sessionId: string) {
+        const body = encodeBody({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: input.tool, arguments: input.arguments },
+        });
+        const headers = {
+          ...limitHeader,
+          ...(input.questionCursor === undefined
+            ? {}
+            : { [McpInvocationContext.QUESTION_CURSOR_HEADER]: input.questionCursor }),
+          ...labelHeader,
+          "mcp-session-id": sessionId,
+          "mcp-protocol-version": PROTOCOL_VERSION,
+        };
+        const sender = senderHeader[McpInvocationContext.SENDER_THREAD_HEADER];
+        const writesMessage = input.tool === "t3_thread_launch" || input.tool === "t3_thread_send";
+        if (!writesMessage || sender === undefined)
+          return yield* post(resolved.url, resolved.token, body, headers);
+
+        const nonce = Base64Url.encode(yield* random.randomBytes(32));
+        const signer = yield* signWith(resolved.token);
+        const proof = yield* signer.sign(proofPayload(input.environmentId, nonce, sender, body));
+        return yield* Effect.acquireUseRelease(
+          Effect.sync(() => pending.set(nonce, proof)),
+          () =>
+            post(resolved.url, resolved.token, body, {
+              ...headers,
+              ...senderHeader,
+              [nonceHeader]: nonce,
+            }),
+          () => takeSenderProof(nonce),
         );
+      });
       const existing = (yield* Ref.get(sessions)).get(sessionKey);
       const sessionId = existing ?? (yield* openSession(resolved, limitHeader));
       // The initialized session outlives a tool request, including a long wait or cancellation.
@@ -406,7 +479,7 @@ const make = Effect.gen(function* () {
       ),
   );
 
-  return PeerMcpClient.of({ call });
+  return PeerMcpClient.of({ call, takeSenderProof, verifySender });
 });
 
-export const layer = Layer.effect(PeerMcpClient, make);
+export const layer = Layer.effect(PeerMcpClient, make).pipe(Layer.provide(NodeCrypto.layer));

@@ -11,6 +11,7 @@ import type {
 } from "./ProjectionStore.ts";
 import {
   canonicalJsonDigest,
+  AuthStandardClientScopes,
   type ChatAttachment,
   CommandId,
   isCompactionCommandMessage,
@@ -86,6 +87,7 @@ import {
 } from "./RestartBackgroundNote.ts";
 import { contextBoundaryOrdinal } from "./contextBoundary.ts";
 import * as LegacyV1ThreadImporter from "./legacy/LegacyV1ThreadImporter.ts";
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { ThreadWorktreeRestore } from "../workspace/restoreMissingWorktree.ts";
 import { checkOutput, outputRequestProblem } from "./runOutput.ts";
@@ -93,15 +95,23 @@ import { routineSpan } from "@t3tools/shared/observability";
 
 export type ThreadManagementSendMode = "auto" | "queue" | "steer" | "restart";
 
-export interface ThreadManagementProvenance {
-  readonly createdBy: OrchestrationV2Actor;
-  readonly creationSource: OrchestrationV2CreationSource;
+type ClientSession = Pick<EnvironmentAuth.AuthenticatedSession, "subject" | "scopes">;
+
+function isOwnerSession(session: ClientSession) {
+  const ownerDevice =
+    session.subject === "desktop-bootstrap" ||
+    session.subject === EnvironmentAuth.CLOUD_CONNECT_SUBJECT;
+
+  return ownerDevice && AuthStandardClientScopes.every((scope) => session.scopes.includes(scope));
 }
 
 export function withCreationProvenance(
   command: OrchestrationV2Command,
-  provenance: ThreadManagementProvenance,
+  session: ClientSession,
+  creationSource: OrchestrationV2CreationSource,
 ): OrchestrationV2Command {
+  const provenance = { createdBy: "user" as const, creationSource };
+
   switch (command.type) {
     case "thread.create": {
       // Only the server can supply these fields when launching a thread.
@@ -115,8 +125,18 @@ export function withCreationProvenance(
       } = command;
       return { ...rest, ...provenance };
     }
-    case "message.dispatch":
-    case "runtime-request.respond":
+    case "message.dispatch": {
+      const { linkedSender: _linkedSender, senderThreadId: _senderThreadId, ...rest } = command;
+      return { ...rest, ...provenance };
+    }
+    case "runtime-request.respond": {
+      const { ownerAnswered: _ownerAnswered, ...response } = command;
+      return {
+        ...response,
+        ...provenance,
+        ...(isOwnerSession(session) ? { ownerAnswered: true } : {}),
+      };
+    }
     case "thread.fork":
     case "thread.merge_back":
     case "delegated_task.request":

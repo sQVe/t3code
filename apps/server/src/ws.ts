@@ -3233,12 +3233,12 @@ export const layerOrchestrationDispatchWsRpc = (options: {
                   (command.type === "prepared-run.retry"
                     ? threadLaunch.retryPreparation(command)
                     : ThreadMessageIntake.dispatchCommand(
-                        ThreadManagementService.withCreationProvenance(command, {
-                          createdBy: "user",
-                          creationSource:
-                            ("creationSource" in command ? command.creationSource : undefined) ??
+                        ThreadManagementService.withCreationProvenance(
+                          command,
+                          currentSession,
+                          ("creationSource" in command ? command.creationSource : undefined) ??
                             "web",
-                        }),
+                        ),
                         {
                           managesProviders:
                             currentSession.scopes.includes(AuthProvidersManageScope),
@@ -3479,7 +3479,9 @@ const layerWsRpc = (
                   return externalLauncher.launchCommandTemplate(input, plan.template);
                 case "Unknown":
                   return Effect.fail(
-                    new ExternalLauncher.ExternalLauncherUnknownEditorError({ editor: input.editor }),
+                    new ExternalLauncher.ExternalLauncherUnknownEditorError({
+                      editor: input.editor,
+                    }),
                   );
                 case "Unsupported":
                   return Effect.fail(
@@ -3503,33 +3505,36 @@ const layerWsRpc = (
         const taskFolders = yield* TaskFolders.TaskFolders;
 
         // A task folder's own checks decide for its root and project folder.
-        const requireWorktreeRemovable = Effect.fn("ws.requireWorktreeRemovable")(function* (input: {
-          readonly cwd: string;
-          readonly path: string;
-          readonly force?: boolean | undefined;
-        }) {
-          const pathService = yield* Path.Path;
-          const target = pathService.resolve(input.cwd, input.path);
-          const taskFolder = yield* taskFolders.find(target);
-          const isTaskFolderEntry =
-            taskFolder !== null && (target === taskFolder.root || target === taskFolder.projectPath);
-          if (isTaskFolderEntry) return;
-          const reason = yield* storageCleanup
-            .removalKeepReason({ cwd: input.cwd, path: input.path, force: input.force === true })
-            .pipe(
-              Effect.catch((cause) =>
-                Effect.succeed(`Could not be inspected (${String(cause.message ?? cause)}).`),
-              ),
-            );
-          if (reason === null) return;
-          return yield* new GitCommandError({
-            operation: "StorageCleanup.removalKeepReason",
-            command: "git worktree remove",
-            cwd: input.path,
-            reason: "worktree_kept",
-            detail: reason,
-          });
-        });
+        const requireWorktreeRemovable = Effect.fn("ws.requireWorktreeRemovable")(
+          function* (input: {
+            readonly cwd: string;
+            readonly path: string;
+            readonly force?: boolean | undefined;
+          }) {
+            const pathService = yield* Path.Path;
+            const target = pathService.resolve(input.cwd, input.path);
+            const taskFolder = yield* taskFolders.find(target);
+            const isTaskFolderEntry =
+              taskFolder !== null &&
+              (target === taskFolder.root || target === taskFolder.projectPath);
+            if (isTaskFolderEntry) return;
+            const reason = yield* storageCleanup
+              .removalKeepReason({ cwd: input.cwd, path: input.path, force: input.force === true })
+              .pipe(
+                Effect.catch((cause) =>
+                  Effect.succeed(`Could not be inspected (${String(cause.message ?? cause)}).`),
+                ),
+              );
+            if (reason === null) return;
+            return yield* new GitCommandError({
+              operation: "StorageCleanup.removalKeepReason",
+              command: "git worktree remove",
+              cwd: input.path,
+              reason: "worktree_kept",
+              detail: reason,
+            });
+          },
+        );
 
         const layoutCommandApprovalWrites =
           yield* LayoutCommandApprovalWrites.LayoutCommandApprovalWrites;

@@ -2,6 +2,8 @@ import { assert, it } from "@effect/vitest";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import {
   CommandId,
+  EnvironmentId,
+  ScheduledTaskId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -216,6 +218,84 @@ function launchInput(options: {
     creationSource: "web",
   };
 }
+
+it.live("retains automation and sender attribution while a message waits in the queue", () =>
+  withGitRepo("launch-sender-", ({ repo }) => {
+    const harness = makeLaunchFixture({ workspaceRoot: repo, runSetup: () => Effect.never });
+    return Effect.gen(function* () {
+      const launches = yield* ThreadLaunch.ThreadLaunchService;
+      const threads = yield* ThreadManagement.ThreadManagementService;
+      const linkedSender = {
+        environmentId: EnvironmentId.make("remote"),
+        threadId: ThreadId.make("thread:remote"),
+        title: "Remote",
+        verified: true as const,
+      };
+      const input = launchInput({
+        command: "command:automation:queue",
+        thread: "thread:automation:queue",
+        message: "First message",
+        workspace: { type: "worktree", baseRef: "main" },
+      });
+      const launched = yield* launches.launch({
+        ...input,
+        createdBy: "agent",
+        creationSource: "mcp",
+        initialMessage: { ...input.initialMessage!, linkedSender },
+      });
+      assert.deepEqual(launched.projection.messages[0]?.linkedSender, linkedSender);
+      const scheduledTaskId = ScheduledTaskId.make("scheduled-task:queued");
+      const senderThreadId = ThreadId.make("thread:agent-sender");
+      const queued = yield* threads.sendToThread({
+        projectId,
+        commandId: CommandId.make("command:automation:queued"),
+        threadId: launched.threadId,
+        messageId: MessageId.make("message:automation:queued"),
+        scheduledTaskId,
+        senderThreadId,
+        text: "Run the audit",
+        attachments: [],
+        mode: "queue",
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      assert.equal(queued.delivery, "queued");
+      const projection = yield* threads.getThreadProjection(launched.threadId);
+      const message = projection.messages.find((item) => item.id === queued.message.id);
+      assert.equal(message?.scheduledTaskId, scheduledTaskId);
+      assert.equal(message?.senderThreadId, senderThreadId);
+      assert.equal(message?.text, "Run the audit");
+      // A fresh send queues instead of steering, so it needs no steerable run.
+      const fresh = yield* threads.sendToThread({
+        projectId,
+        commandId: CommandId.make("command:automation:queued-fresh"),
+        threadId: launched.threadId,
+        messageId: MessageId.make("message:automation:queued-fresh"),
+        linkedSender,
+        text: "Start over",
+        attachments: [],
+        mode: "steer",
+        freshContext: true,
+        createdBy: "agent",
+        creationSource: "mcp",
+      });
+      assert.equal(fresh.delivery, "queued");
+      assert.isTrue(fresh.run.freshContext);
+
+      yield* threads.dispatch({
+        type: "queued-run.edit",
+        threadId: launched.threadId,
+        commandId: CommandId.make("command:automation:edit"),
+        runId: fresh.run.id,
+        text: "Different message",
+      });
+      const edited = yield* threads.getThreadProjection(launched.threadId);
+      const changed = edited.messages.find((item) => item.id === fresh.message.id);
+      assert.equal(changed?.text, "Different message");
+      assert.isUndefined(changed?.linkedSender);
+    }).pipe(Effect.provide(harness.layer));
+  }),
+);
 
 const preparationSettled = (threadId: ThreadId) =>
   Effect.gen(function* () {
