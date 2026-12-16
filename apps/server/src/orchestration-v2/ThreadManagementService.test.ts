@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it, vi } from "@effect/vitest";
 import {
+  AuthStandardClientScopes,
   CommandId,
   EnvironmentId,
   EventId,
@@ -12,6 +13,7 @@ import {
   ProviderThreadId,
   ProviderTurnId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts/baseSchemas";
@@ -170,16 +172,74 @@ it("stamps authoritative provenance on commands that create threads or messages"
     },
   };
 
-  const stamped = ThreadManagementService.withCreationProvenance(command, {
+  const stamped = ThreadManagementService.withCreationProvenance(
+    command,
+    {
+      subject: "desktop-bootstrap",
+      scopes: AuthStandardClientScopes,
+    },
+    "web",
+  );
+  expect(stamped).toMatchObject({
     createdBy: "user",
     creationSource: "web",
   });
-  expect(stamped).toMatchObject({ createdBy: "user", creationSource: "web" });
   expect(stamped).not.toHaveProperty("reviewPullRequest");
   expect(stamped).not.toHaveProperty("linkOrigin");
   expect(stamped).not.toHaveProperty("delegatedFrom");
   expect(stamped).not.toHaveProperty("initialMessage");
   expect(stamped).not.toHaveProperty("workflowRun");
+});
+
+it("drops claimed owner and sender identities from client commands", () => {
+  const threadId = ThreadId.make("recipient");
+  const commandId = CommandId.make("client-command");
+  const client = { subject: "one-time-token", scopes: AuthStandardClientScopes };
+  const answer = {
+    type: "runtime-request.respond",
+    commandId,
+    threadId,
+    requestId: RuntimeRequestId.make("question"),
+    createdBy: "user",
+    creationSource: "web",
+    ownerAnswered: true,
+    answers: { choice: "Yes" },
+  } satisfies OrchestrationV2Command;
+
+  for (const session of [
+    client,
+    { subject: "guest", scopes: AuthStandardClientScopes },
+    { subject: "desktop-bootstrap", scopes: [] },
+  ]) {
+    expect(
+      ThreadManagementService.withCreationProvenance(answer, session, "web"),
+    ).not.toHaveProperty("ownerAnswered");
+  }
+
+  const message = ThreadManagementService.withCreationProvenance(
+    {
+      type: "message.dispatch",
+      threadId,
+      commandId,
+      messageId: MessageId.make("forged"),
+      senderThreadId: threadId,
+      linkedSender: {
+        verified: true,
+        environmentId: EnvironmentId.make("other"),
+        threadId,
+        title: "Other",
+      },
+      createdBy: "agent",
+      creationSource: "mcp",
+      text: "Message",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    },
+    client,
+    "web",
+  );
+  expect(message).not.toHaveProperty("linkedSender");
+  expect(message).not.toHaveProperty("senderThreadId");
 });
 
 it.effect(

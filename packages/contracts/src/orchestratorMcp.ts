@@ -650,6 +650,11 @@ export const OrchestratorMcpThreadTimelineItem = Schema.Struct({
   createdBy: Schema.NullOr(OrchestrationV2Actor),
   creationSource: Schema.NullOr(OrchestrationV2CreationSource),
   senderThreadId: Schema.optional(ThreadId),
+  linkedSender: Schema.optional(
+    Schema.Struct({ environmentId: EnvironmentId, threadId: ThreadId }),
+  ),
+  /** Only the answers were submitted by the owner. Questions and option wording belong to the agent. */
+  ownerAnswered: Schema.optional(Schema.Literal(true)),
   type: Schema.String,
   fileOperation: Schema.optional(OrchestrationV2FileOperation),
   status: OrchestrationV2TurnItemStatus,

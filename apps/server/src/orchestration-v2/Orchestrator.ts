@@ -14203,6 +14203,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(approvalTurnItem.type === "user_input_request" && answers !== undefined
               ? {
                   questionAnswer: {
+                    ...(command.ownerAnswered && resolvedNodeStatus === "completed"
+                      ? { ownerAnswered: true as const }
+                      : {}),
                     requestId: command.requestId,
                     answers,
                     attachmentsByQuestionId: command.attachmentsByQuestionId ?? {},
@@ -14264,10 +14267,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           messageId: MessageId.make(`async-answer:${command.requestId}`),
           text: replies.join("\n\n"),
           attachments: Object.values(command.attachmentsByQuestionId ?? {}).flat(),
-          createdBy: "user" as const,
+          createdBy: command.createdBy ?? "user",
           // A person's answer keeps their client so it counts like a typed reply.
           creationSource:
-            command.createdBy === "user" ? (command.creationSource ?? "server") : "server",
+            command.createdBy === "user" || command.createdBy === "agent"
+              ? (command.creationSource ?? "server")
+              : ("server" as const),
           ...(answerModel === undefined ? {} : { modelSelection: answerModel }),
           dispatchMode,
         };
@@ -15087,7 +15092,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     const editedAttachments =
       command.attachments === undefined ? {} : { attachments: command.attachments };
-    const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
+    const {
+      linkedSender: _linkedSender,
+      senderThreadId: _senderThreadId,
+      ...editedMessage
+    } = queuedMessage;
+    const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = editedMessage;
     yield* emitEvent({
       type: "message.updated",
       threadId: command.threadId,
@@ -15096,7 +15106,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       providerInstanceId: queuedRun.providerInstanceId,
       occurredAt: now,
       payload: withoutGuestAttribution({
-        ...(command.modelSelection === undefined ? queuedMessage : pinnedMessage),
+        ...(command.modelSelection === undefined ? editedMessage : pinnedMessage),
         text: command.text,
         ...editedAttachments,
         ...(command.context ? { context: command.context } : {}),
@@ -15104,6 +15114,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }),
     });
     if (queuedTurnItem !== undefined && queuedTurnItem.type === "user_message") {
+      const { linkedSender: _remote, senderThreadId: _local, ...editedItem } = queuedTurnItem;
       yield* emitEvent({
         type: "turn-item.updated",
         threadId: command.threadId,
@@ -15112,7 +15123,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerInstanceId: queuedRun.providerInstanceId,
         occurredAt: now,
         payload: withoutGuestAttribution({
-          ...queuedTurnItem,
+          ...editedItem,
           text: command.text,
           ...editedAttachments,
           ...(command.context ? { context: command.context } : {}),

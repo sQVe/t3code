@@ -1643,6 +1643,15 @@ function timelineItem(input: {
       ? withoutWebhookUrlToken(activity.description)
       : undefined;
   const descriptionEnd = textPageEnd(description ?? null, 0, input.maxChars);
+  const sender = message?.linkedSender;
+  const verified =
+    sender?.verified === true && message?.createdBy === "agent" && message.creationSource === "mcp";
+  const ownerAnswered =
+    input.row.item.type === "user_input_request" &&
+    input.row.item.questionAnswer?.ownerAnswered === true;
+  // A rendered answer includes the agent's question, even for live replies stored as user/web.
+  const mixedReply = message?.createdBy === "user" && message.id.startsWith("async-answer:");
+
   return {
     position: input.row.position,
     visibility: input.row.visibility,
@@ -1653,8 +1662,14 @@ function timelineItem(input: {
     messageId,
     createdBy:
       message === undefined ? null : idleCompactionOf(message) ? "system" : message.createdBy,
-    creationSource: message?.creationSource ?? null,
-    ...(message?.senderThreadId === undefined ? {} : { senderThreadId: message.senderThreadId }),
+    creationSource: mixedReply ? "server" : (message?.creationSource ?? null),
+    ...(message?.senderThreadId === undefined || sender !== undefined
+      ? {}
+      : { senderThreadId: message.senderThreadId }),
+    ...(verified && message.senderThreadId === undefined
+      ? { linkedSender: { environmentId: sender.environmentId, threadId: sender.threadId } }
+      : {}),
+    ...(ownerAnswered ? { ownerAnswered: true as const } : {}),
     type: input.row.item.type,
     ...(operation === undefined ? {} : { fileOperation: operation }),
     status: input.row.item.status,

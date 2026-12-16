@@ -10,6 +10,7 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
+  RuntimeRequestId,
 } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2Run,
@@ -595,6 +596,113 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           expect(missingCaller.message).toContain(`Unable to read thread ${parentThreadId}:`);
         }).pipe(Effect.provide(layer));
       }),
+  );
+
+  it.effect("readThread reports verified senders and owner answers", () =>
+    Effect.gen(function* () {
+      const linkedSender = {
+        environmentId: EnvironmentId.make("origin"),
+        threadId: ThreadId.make("sender"),
+      };
+      const remote = {
+        createdBy: "agent",
+        creationSource: "mcp",
+        linkedSender: { ...linkedSender, title: "Sender" },
+      } as const;
+      const messages = [
+        { ...remote, id: "verified", linkedSender: { ...remote.linkedSender, verified: true } },
+        { ...remote, id: "legacy" },
+        { id: "local", createdBy: "agent", creationSource: "mcp", senderThreadId: parentThreadId },
+        { id: "async-answer:live", createdBy: "user", creationSource: "web" },
+        {
+          ...remote,
+          id: "ambiguous",
+          senderThreadId: parentThreadId,
+          linkedSender: { ...remote.linkedSender, verified: true },
+        },
+      ] as const;
+      const shell = makeShell({ threadId: parentThreadId, title: "Parent" });
+      const projection = makeProjection(shell, {
+        messages: messages.map((message) => ({
+          ...message,
+          id: MessageId.make(message.id),
+          threadId: parentThreadId,
+          runId: activeRunId,
+          nodeId: null,
+          role: "user",
+          text: "Message",
+          attachments: [],
+          streaming: false,
+          createdAt: now,
+          updatedAt: now,
+        })),
+      });
+      const rows = messages.map((message, position) =>
+        makeTimelineRow({
+          position,
+          visibility: "local",
+          sourceThreadId: parentThreadId,
+          sourceItemId: TurnItemId.make(message.id),
+          runId: activeRunId,
+          title: null,
+          content: { messageId: MessageId.make(message.id), text: "Message" },
+        }),
+      );
+      const questionRow = makeTimelineRow({
+        position: rows.length,
+        visibility: "local",
+        sourceThreadId: parentThreadId,
+        sourceItemId: TurnItemId.make("question"),
+        runId: activeRunId,
+        title: null,
+        content: "",
+      });
+      rows.push({
+        ...questionRow,
+        item: {
+          ...questionRow.item,
+          type: "user_input_request",
+          requestId: RuntimeRequestId.make("question"),
+          questions: [],
+          questionAnswer: {
+            ownerAnswered: true,
+            answers: { choice: "A" },
+            attachmentsByQuestionId: {},
+          },
+        },
+      });
+      const layer = layerService({
+        getTimelinePage: () =>
+          Effect.succeed({
+            items: rows,
+            totalItems: rows.length,
+            hasMore: false,
+            hasEarlier: false,
+          }),
+        getThreadRecords: () => Effect.succeed(projection),
+        getProjectThreadRecords: () => Effect.succeed(projection),
+        getRunCount: () => Effect.succeed(0),
+        getThreadShell: () => Effect.succeed(shell),
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* OrchestratorMcpService.OrchestratorMcpService;
+        const provenance = yield* service.readThread(makeScope(), {
+          threadId: parentThreadId,
+          view: "activity",
+          afterPosition: -1,
+        });
+        const [verified, legacy, local, mixed, ambiguous, question] = provenance.items;
+        expect(verified?.linkedSender).toEqual(linkedSender);
+        expect(verified?.senderThreadId).toBeUndefined();
+        expect(legacy?.linkedSender).toBeUndefined();
+        expect(local?.senderThreadId).toBe(parentThreadId);
+        expect(mixed?.creationSource).toBe("server");
+        expect(ambiguous?.senderThreadId).toBeUndefined();
+        expect(ambiguous?.linkedSender).toBeUndefined();
+        expect(question?.ownerAnswered).toBe(true);
+        expect(JSON.parse(question?.text ?? "")).toMatchObject({ answers: { choice: "A" } });
+      }).pipe(Effect.provide(layer));
+    }),
   );
 
   it.effect("readThread preserves emoji and pages the user reply before quoted excerpts", () =>
