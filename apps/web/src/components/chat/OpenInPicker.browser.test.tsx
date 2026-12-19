@@ -11,7 +11,6 @@ const state = vi.hoisted(() => ({
   remote: { mode: "local-exec" } as RemoteOpenState,
   clientEditors: ["vscode"] as readonly EditorId[],
   run: vi.fn(),
-  openUrl: vi.fn(),
   setPreferred: vi.fn(),
   markHintSeen: vi.fn(),
   listeners: new Set<() => void>(),
@@ -72,7 +71,7 @@ vi.mock(import("../../remoteOpen"), async (importOriginal) => ({
   useRemoteOpenState: () => state.remote,
   useRemoteCapableEditors: () => state.clientEditors,
   useRemoteOpenHint: () => [false, state.markHintSeen] as const,
-  openRemoteEditorUrl: state.openUrl,
+  useRemoteEditorOpen: () => null,
 }));
 
 import { OpenInPicker } from "./OpenInPicker";
@@ -91,7 +90,6 @@ async function setup() {
   state.remote = { mode: "local-exec" };
   state.clientEditors = editors;
   state.run.mockReset().mockResolvedValue(AsyncResult.success(undefined));
-  state.openUrl.mockReset().mockResolvedValue(true);
   state.setPreferred.mockReset();
   state.markHintSeen.mockReset();
   state.listeners.clear();

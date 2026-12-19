@@ -75,7 +75,9 @@ const peer = (answers: Record<string, ReadonlyArray<unknown>>, disabledByOrg?: s
   const calls: Array<Call> = [];
   const left = new Map(Object.entries(answers).map(([tool, list]) => [tool, [...list]]));
   const layer = Layer.merge(
-    Layer.mock(PeerMcpClient.PeerMcpClient)({
+    Layer.succeed(PeerMcpClient.PeerMcpClient, {
+      takeSenderProof: () => Effect.undefined,
+      verifySender: () => Effect.succeed(false),
       call: (input) =>
         Effect.suspend(() => {
           calls.push({

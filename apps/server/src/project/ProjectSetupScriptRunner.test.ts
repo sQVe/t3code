@@ -468,8 +468,8 @@ describe("ProjectSetupScriptRunner", () => {
     "pastes a one-line command into the $shell line editor so key bindings cannot rewrite it",
     ({ shell, body }) =>
       Effect.gen(function* () {
-        const { writes, emit } = yield* setup({ shell });
-        yield* emit({ ...event, type: "output", data: "% \x1b[?2004h" });
+        const { writes, emitOutput } = yield* setup({ shell });
+        yield* emitOutput("% \x1b[?2004h");
         const submitted = yield* Queue.take(writes);
         expect(submitted).toMatch(/^\x1b\[200~ [^\x1b\r]*\x1b\[201~\r$/);
         expect(submitted).toContain(body);
@@ -562,7 +562,7 @@ const runObservedSetup = Effect.fnUntraced(function* (
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
     const handle = yield* spawner.spawn(
       ChildProcess.make(
-        shell === "pwsh" ? "pwsh" : "/bin/bash",
+        shell === "pwsh" ? "pwsh" : "bash",
         shell === "pwsh"
           ? [
               "-NoLogo",

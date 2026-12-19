@@ -107,7 +107,7 @@ const layerFor = (dispatched: Ref.Ref<ReadonlyArray<CommandId>>, rejectContinuat
   return Layer.mergeAll(
     baseRuntime,
     ThreadImportService.layer.pipe(
-      Layer.provide(Layer.mock(ThreadWorktreeRestore)({})),
+      Layer.provide(Layer.succeed(ThreadWorktreeRestore, ThreadManagement.worktreeRestoreNoop)),
       Layer.provide(Layer.mergeAll(baseRuntime, decoratedThreads, NodeCrypto.layer)),
     ),
   );

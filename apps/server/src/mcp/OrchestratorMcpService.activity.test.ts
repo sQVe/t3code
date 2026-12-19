@@ -15,6 +15,7 @@ import {
   RunAttemptId,
   RunId,
   RuntimeRequestId,
+  type UserInputAttachmentAnswerPayload,
   SECRET_REQUEST_UNSAVED_NOTE,
   ThreadId,
   type ThreadPullRequestLink,
@@ -188,6 +189,10 @@ function makeTimelineRow(input: {
   readonly title: string | null;
   readonly content:
     | string
+    | {
+        readonly requestId: RuntimeRequestId;
+        readonly questionAnswer: UserInputAttachmentAnswerPayload;
+      }
     | { readonly input: string; readonly output: string }
     | { readonly messageId: MessageId; readonly text: string };
 }): OrchestrationV2ThreadProjection["visibleTurnItems"][number] {
@@ -208,16 +213,18 @@ function makeTimelineRow(input: {
       ordinal: input.position,
       ...(typeof input.content === "string"
         ? { type: "reasoning" as const, text: input.content, streaming: false }
-        : "input" in input.content
-          ? { type: "command_execution" as const, ...input.content }
-          : {
-              type: "user_message" as const,
-              createdBy: "user" as const,
-              creationSource: "web" as const,
-              inputIntent: "turn_start" as const,
-              attachments: [],
-              ...input.content,
-            }),
+        : "questionAnswer" in input.content
+          ? { type: "user_input_request" as const, questions: [], ...input.content }
+          : "input" in input.content
+            ? { type: "command_execution" as const, ...input.content }
+            : {
+                type: "user_message" as const,
+                createdBy: "user" as const,
+                creationSource: "web" as const,
+                inputIntent: "turn_start" as const,
+                attachments: [],
+                ...input.content,
+              }),
       status: "completed",
       title: input.title,
       startedAt: now,
@@ -636,29 +643,25 @@ it.layer(layerBase)("OrchestratorMcpService activity", (it) => {
           content: { messageId: MessageId.make(message.id), text: "Message" },
         }),
       );
-      const questionRow = makeTimelineRow({
-        position: rows.length,
-        visibility: "local",
-        sourceThreadId: parentThreadId,
-        sourceItemId: TurnItemId.make("question"),
-        runId: activeRunId,
-        title: null,
-        content: "",
-      });
-      rows.push({
-        ...questionRow,
-        item: {
-          ...questionRow.item,
-          type: "user_input_request",
-          requestId: RuntimeRequestId.make("question"),
-          questions: [],
-          questionAnswer: {
-            ownerAnswered: true,
-            answers: { choice: "A" },
-            attachmentsByQuestionId: {},
+      rows.push(
+        makeTimelineRow({
+          position: rows.length,
+          visibility: "local",
+          sourceThreadId: parentThreadId,
+          sourceItemId: TurnItemId.make("question"),
+          runId: activeRunId,
+          title: null,
+          content: {
+            requestId: RuntimeRequestId.make("question"),
+            questionAnswer: {
+              requestId: "question",
+              ownerAnswered: true,
+              answers: { choice: "A" },
+              attachmentsByQuestionId: {},
+            },
           },
-        },
-      });
+        }),
+      );
       const layer = layerService({
         getTimelinePage: () =>
           Effect.succeed({
