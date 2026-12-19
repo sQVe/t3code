@@ -3,8 +3,8 @@
 # Packaging adapted from upstream's packaging/aur/t3code-bin.
 
 pkgname=t3code-fork-bin
-pkgver=0.1.16
-pkgrel=3
+pkgver=0.1.17
+pkgrel=1
 pkgdesc='Desktop control surface for local coding agents (patched fork)'
 arch=('x86_64')
 url='https://github.com/sQVe/t3code'
@@ -51,7 +51,7 @@ _appimage="t3code-${pkgver}-${pkgrel}-x86_64.AppImage"
 source=("${pkgname}-${pkgver}-LICENSE::https://raw.githubusercontent.com/pingdotgg/t3code/v${pkgver}/LICENSE")
 sha256sums=('SKIP')
 source_x86_64=("$_appimage::https://github.com/sQVe/t3code/releases/download/v${pkgver}-fork/$_release_appimage")
-sha256sums_x86_64=('0239eb2a7e426801e79996599e42e624cfe0d9a41ad49b2faad73b32c87e831a')
+sha256sums_x86_64=('8e1acfa3e9962e3205fe8a3e967cd3f93ad32d64995f7f413d52b83f1f693c0f')
 
 prepare() {
   chmod +x "$srcdir/$_appimage"
