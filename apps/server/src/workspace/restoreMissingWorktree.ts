@@ -15,7 +15,6 @@ import * as Schema from "effect/Schema";
 
 import * as ServerConfig from "../config.ts";
 import * as GitWorkflowService from "../git/GitWorkflowService.ts";
-import { removeEmptyDirectory } from "../vcs/removeEmptyDirectory.ts";
 import type * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import { linkedAdminDir, REMOVAL_MARK, undoStoppedRemoval } from "../vcs/worktreeRemoval.ts";
 import { scratchFolderRoot } from "../project/ManagedProjectFolders.ts";
@@ -111,16 +110,26 @@ export const makeFindRemovedWorktree = Effect.fn("makeFindRemovedWorktree")(func
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const taskFolders = yield* TaskFolders.TaskFolders;
+  const projects = yield* ProjectService.ProjectService;
   const isManagedWorktreePath = yield* makeIsManagedWorktreePath;
   const isRemoved = (worktreePath: string) => isRemovedWorktree(fileSystem, path, worktreePath);
   return Effect.fn("findRemovedWorktree")(function* (
-    thread: Pick<WorktreeThread, "worktreePath" | "branch">,
+    thread: Pick<WorktreeThread, "projectId" | "worktreePath" | "branch">,
   ) {
     const { worktreePath } = thread;
     if (worktreePath === null || thread.branch === null) return Option.none<string>();
     const taskFolder = yield* taskFolders.find(worktreePath).pipe(Effect.orElseSucceed(() => null));
     if (taskFolder === null) {
-      return (yield* isRemoved(worktreePath)) && (yield* isManagedWorktreePath(worktreePath))
+      if (!(yield* isRemoved(worktreePath))) return Option.none<string>();
+      const project = yield* projects
+        .getById(thread.projectId)
+        .pipe(Effect.orElseSucceed(() => Option.none<Project>()));
+      if (Option.isNone(project)) return Option.none<string>();
+      return (yield* isManagedWorktreePath(
+        worktreePath,
+        project.value.workspaceRoot,
+        thread.branch,
+      ))
         ? Option.some(worktreePath)
         : Option.none<string>();
     }

@@ -380,7 +380,10 @@ export class StorageCleanup extends Context.Service<
       readonly force?: boolean;
     }) => Effect.Effect<
       string | null,
-      GitCommandError | PlatformError | ProjectStore.ProjectStoreV2Error | ServerSettingsError
+      | GitCommandError
+      | PlatformError.PlatformError
+      | ProjectStore.ProjectStoreV2Error
+      | ServerSettingsError
     >;
   }
 >()("t3/storageCleanup") {}

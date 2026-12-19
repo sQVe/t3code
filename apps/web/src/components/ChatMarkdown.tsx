@@ -989,7 +989,7 @@ function useChatMarkdownState(
           if (opened) return AsyncResult.success(undefined);
           const editor = editorLabel(preferredEditor) ?? preferredEditor;
           return AsyncResult.failure(
-            Cause.fail(new Error(m(msg`Could not open in ${{ editor }}`))),
+            Cause.fail(new Error(messages(msg`Could not open in ${{ editor }}`))),
           );
         };
   const revealFileInFileManager = (filePath: string) => {

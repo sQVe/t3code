@@ -249,7 +249,8 @@ const serveBox = (
     const core = yield* Layer.mergeAll(
       ThreadImportService.layer.pipe(
         Layer.provide(
-          Layer.mock(ThreadWorktreeRestore)({
+          Layer.succeed(ThreadWorktreeRestore, {
+            ...ThreadManagement.worktreeRestoreNoop,
             markSetupPending: (worktreePath) =>
               Effect.sync(() => {
                 pending.add(worktreePath);

@@ -1,3 +1,4 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import type { ServerSettings } from "@t3tools/contracts/settings";
 import {
   connectionRoutes,
@@ -6,7 +7,6 @@ import {
 } from "@t3tools/client-runtime/connection";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
   buildRemoteOpenUrl,
   customEditorId,
   isCustomEditorId,

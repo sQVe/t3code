@@ -29,6 +29,7 @@ import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadImportService from "../src/orchestration-v2/ThreadImportService.ts";
+import { ThreadWorktreeRestore } from "../src/workspace/restoreMissingWorktree.ts";
 import * as ThreadLaunch from "../src/orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../src/orchestration-v2/ThreadManagementService.ts";
 import * as ThreadSearch from "../src/orchestration-v2/ThreadSearch.ts";
@@ -105,7 +106,11 @@ const layerFoundation = Layer.mergeAll(
   ProviderAdapterRegistry.layerFromAdapters([]),
   PendingUploadOwners.layer,
   ThreadSearch.layer,
-  ThreadImportService.layer,
+  ThreadImportService.layer.pipe(
+    Layer.provide(
+      Layer.succeed(ThreadWorktreeRestore, ThreadManagementService.worktreeRestoreNoop),
+    ),
+  ),
   SecretResolver.layer,
   Scheduler.layer,
 );

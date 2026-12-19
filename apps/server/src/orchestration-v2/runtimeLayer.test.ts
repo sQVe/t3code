@@ -2497,7 +2497,7 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
       assert.equal(answered.messages.length, 1);
       assert.equal(answered.messages[0]?.text, "Which color?\nBlue\n\nWhich sizes?\nNone selected");
       assert.equal(answered.messages[0]?.role, "user");
-      assert.equal(answered.messages[0]?.creationSource, "server");
+      assert.equal(answered.messages[0]?.creationSource, "web");
       assert.equal(answered.runs.length, 1);
       assert.deepEqual(
         (yield* outbox.listByCommandId(command.commandId)).map((effect) => effect.request.type),

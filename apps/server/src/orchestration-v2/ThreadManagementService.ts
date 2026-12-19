@@ -2776,7 +2776,7 @@ const make = Effect.gen(function* () {
   });
 });
 
-const layerThreadWorktreeRestoreNoop = Layer.succeed(ThreadWorktreeRestore, {
+export const worktreeRestoreNoop = ThreadWorktreeRestore.of({
   restore: Effect.fn("ThreadWorktreeRestore.restore")(function () {
     return Effect.void;
   }),
@@ -2800,6 +2800,8 @@ const layerThreadWorktreeRestoreNoop = Layer.succeed(ThreadWorktreeRestore, {
     return yield* setup;
   }),
 });
+
+const layerThreadWorktreeRestoreNoop = Layer.succeed(ThreadWorktreeRestore, worktreeRestoreNoop);
 
 const layerCommandOutputPassThrough = Layer.mock(CommandOutputHub.CommandOutputHub)({
   withLiveOutput: Effect.succeed,

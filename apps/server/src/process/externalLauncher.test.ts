@@ -255,10 +255,11 @@ it.effect.skipIf(windowsHost)("opens a custom editor with its command template f
       Effect.provide(
         layerTest({
           platform: "linux",
-          env: { PATH: bin },
+          env: { PATH: bin, DISPLAY: ":0" },
           onSpawn: (command) => spawned.push(command),
         }),
       ),
+      Effect.provideService(HostProcess.Environment, { PATH: bin, DISPLAY: ":0" }),
     );
 
     assert.deepEqual(
@@ -301,10 +302,11 @@ it.effect.skipIf(windowsHost)(
         Effect.provide(
           layerTest({
             platform: "linux",
-            env: { PATH: bin },
+            env: { PATH: bin, DISPLAY: ":0" },
             onSpawn: (command) => spawned.push(command),
           }),
         ),
+        Effect.provideService(HostProcess.Environment, { PATH: bin, DISPLAY: ":0" }),
         Effect.provideService(HostProcess.HomeDirectory, "/home/local"),
       );
 
@@ -365,10 +367,11 @@ it.effect.skipIf(windowsHost)("reveals a file through a file manager command tem
       Effect.provide(
         layerTest({
           platform: "linux",
-          env: { PATH: bin },
+          env: { PATH: bin, DISPLAY: ":0" },
           onSpawn: (command) => spawned.push(command),
         }),
       ),
+      Effect.provideService(HostProcess.Environment, { PATH: bin, DISPLAY: ":0" }),
     );
 
     assert.deepEqual(

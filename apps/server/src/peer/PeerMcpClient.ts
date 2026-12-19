@@ -168,6 +168,16 @@ export const nonceHeader = "t3-sender-nonce";
 export const challengeHeader = "t3-sender-challenge";
 export const proofHeader = "t3-sender-proof";
 
+// Tools that record the calling thread. Others skip the extra round trip that proves it.
+const SENDER_RECORDING_TOOLS: ReadonlySet<string> = new Set([
+  "schedule_task",
+  "t3_pending_request",
+  "t3_thread_interrupt",
+  "t3_thread_launch",
+  "t3_thread_send",
+  "t3_thread_send_attachments",
+]);
+
 const encodeBody = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 
 const proofPayload = (target: EnvironmentId, nonce: string, sender: string, body: string) =>
@@ -349,8 +359,7 @@ const make = Effect.gen(function* () {
           "mcp-protocol-version": PROTOCOL_VERSION,
         };
         const sender = senderHeader[McpInvocationContext.SENDER_THREAD_HEADER];
-        const writesMessage = input.tool === "t3_thread_launch" || input.tool === "t3_thread_send";
-        if (!writesMessage || sender === undefined)
+        if (!SENDER_RECORDING_TOOLS.has(input.tool) || sender === undefined)
           return yield* post(resolved.url, resolved.token, body, headers);
 
         const nonce = Base64Url.encode(yield* random.randomBytes(32));

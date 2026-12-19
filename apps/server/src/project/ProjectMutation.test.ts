@@ -1,5 +1,5 @@
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { describe, expect, it } from "@effect/vitest";
-import { ProjectId } from "@t3tools/contracts";
 
 import { ProjectConflictError } from "./ProjectService.ts";
 import { projectMutationFailureMessage } from "./ProjectMutation.ts";

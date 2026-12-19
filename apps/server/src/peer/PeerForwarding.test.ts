@@ -60,7 +60,6 @@ import * as SourceControlRepositoryService from "../sourceControl/SourceControlR
 import * as PeerForwarding from "./PeerForwarding.ts";
 import * as PeerMcpClient from "./PeerMcpClient.ts";
 import * as PeerLinks from "./PeerLinks.ts";
-import * as PeerMcpClient from "./PeerMcpClient.ts";
 import { descriptorOf, layerLinkingEnvironment, linkTo, servePeer } from "./PeerLinks.testkit.ts";
 
 const laptop = descriptorOf("environment-laptop", "Laptop");
@@ -232,6 +231,9 @@ const wrapBoxThreads = (seen: Ref.Ref<Seen>, linkSession: Ref.Ref<string>) =>
             stops: [
               ...current.stops,
               `${command.type} ${"threadId" in command ? command.threadId : ""}`,
+              ...("stoppedBy" in command && command.stoppedBy !== undefined
+                ? [`stopped by ${command.stoppedBy.environmentId} ${command.stoppedBy.threadId}`]
+                : []),
             ],
           })).pipe(
             Effect.andThen(
@@ -804,6 +806,7 @@ it.effect("an agent here works on a linked environment's threads within its own 
       });
       expect((yield* Ref.get(seen)).stops).toEqual([
         `thread.stop ${boxThread}`,
+        `stopped by ${laptop.environmentId} thread:laptop-full`,
         `delegated-tasks.stop ${boxThread}`,
       ]);
     }),
